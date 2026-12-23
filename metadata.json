@@ -1,0 +1,6 @@
+{
+  "name": "Smart Bonafide Certificate System",
+  "description": "Smart Bonafide Certificate System with Intelligent Error Detection, Multi-Role Approval Workflow, and Certificate Reuse.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
