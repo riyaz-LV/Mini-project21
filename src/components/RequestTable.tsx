@@ -1,5 +1,5 @@
 import { AlertTriangle, Eye, FileText, RotateCcw, Search, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { BonafideRequest, UserRole } from '../types';
 import { StatusText, formatDateTime, formatShortDate } from './StatusText';
 
@@ -46,6 +46,17 @@ export function RequestTable({
     setRemarks('');
     setActionError(null);
   };
+
+  useEffect(() => {
+    if (!selected) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        setSelected(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selected, busy]);
 
   const handleDecision = async (decision: 'approve' | 'reject') => {
     if (!selected) return;
@@ -181,10 +192,10 @@ export function RequestTable({
                         Existing cert: {req.duplicate_certificate_no}
                       </div>
                     )}
-                    {!req.duplicate_certificate_no && req.error_flags.length > 0 && (
+                    {!req.duplicate_certificate_no && (req.error_flags ?? []).length > 0 && (
                       <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-amber-700">
                         <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                        {req.error_flags.length} review note{req.error_flags.length > 1 ? 's' : ''}
+                        {(req.error_flags ?? []).length} review note{(req.error_flags ?? []).length > 1 ? 's' : ''}
                       </div>
                     )}
                   </td>
@@ -246,6 +257,9 @@ export function RequestTable({
           role="dialog"
           aria-modal="true"
           aria-labelledby="request-detail-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busy) setSelected(null);
+          }}
         >
           <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-xl">
             <div className="sticky top-0 flex items-center justify-between gap-4 px-6 py-4 bg-white border-b border-slate-200">
@@ -283,7 +297,11 @@ export function RequestTable({
                   </p>
                   <button
                     type="button"
-                    onClick={() => onOpenCertificate(selected.duplicate_certificate_no!)}
+                    onClick={() => {
+                      const certNo = selected.duplicate_certificate_no!;
+                      setSelected(null);
+                      onOpenCertificate(certNo);
+                    }}
                     className="mt-2 font-medium text-blue-900 underline cursor-pointer"
                   >
                     Open existing certificate
@@ -342,13 +360,13 @@ export function RequestTable({
               </div>
 
               {/* Validation Review Notes */}
-              {selected.error_flags.length > 0 && (
+              {(selected.error_flags ?? []).length > 0 && (
                 <div className="pt-4 border-t border-slate-200">
                   <p className="text-xs font-semibold text-amber-900 mb-2">
                     Validation Review Notes
                   </p>
                   <ul className="space-y-1.5 text-xs text-amber-800">
-                    {selected.error_flags.map((flag, i) => (
+                    {(selected.error_flags ?? []).map((flag, i) => (
                       <li key={i} className="flex items-start gap-2">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                         <span>{flag.message}</span>

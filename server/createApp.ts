@@ -395,21 +395,33 @@ export function createApiApp(): Express {
     });
   });
 
-  app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (req.authToken) {
-      revokedTokens.set(req.authToken, req.authTokenExp ?? Date.now() + SESSION_TTL_MS);
+  app.post('/api/auth/logout', (req, res) => {
+    const header = req.headers.authorization;
+    if (header && header.startsWith('Bearer ')) {
+      const token = header.slice('Bearer '.length).trim();
+      const session = verifySessionToken(token);
+      if (session) {
+        revokedTokens.set(token, session.exp);
+        try {
+          const db = getDb();
+          const user = db.users.find((u) => u.id === session.userId);
+          if (user) {
+            appendAuditLog(db, {
+              user_id: user.id,
+              user_name: user.name,
+              user_role: user.role,
+              action: 'USER_LOGOUT',
+              target_type: 'user',
+              target_id: String(user.id),
+              details: `${user.role} signed out.`,
+            });
+            saveDb(db);
+          }
+        } catch {
+          // Always let logout succeed cleanly
+        }
+      }
     }
-    const db = getDb();
-    appendAuditLog(db, {
-      user_id: req.authUser!.id,
-      user_name: req.authUser!.name,
-      user_role: req.authUser!.role,
-      action: 'USER_LOGOUT',
-      target_type: 'user',
-      target_id: String(req.authUser!.id),
-      details: `${req.authUser!.role} signed out.`,
-    });
-    saveDb(db);
     res.json({ ok: true });
   });
 

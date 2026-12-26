@@ -86,33 +86,47 @@ export function ApplicationForm({
     }
   };
 
-  // Automatic quiet duplicate check whenever purpose/academicYear changes
+  // Automatic quiet duplicate check only when key uniqueness fields change
   useEffect(() => {
-    if (!registerNo || !resolvedPurpose || !academicYear) return;
+    const cleanReg = registerNo.trim().toUpperCase();
+    const cleanPurpose = resolvedPurpose.trim();
+    if (!cleanReg || cleanReg.length < 6 || !cleanPurpose || cleanPurpose.length < 4 || !academicYear) {
+      return;
+    }
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       api
         .validateRequest({
-          student_name: studentName,
-          register_no: registerNo,
+          student_name: studentName || user.name,
+          register_no: cleanReg,
           department,
           academic_year: academicYear,
-          purpose: resolvedPurpose,
-          letter_details: letterDetails || 'Checking duplicate records for this purpose.',
+          purpose: cleanPurpose,
+          letter_details: 'Checking duplicate records for this purpose.',
         })
         .then((res) => {
-          // Only auto-surface duplicate info until user explicitly validates or submits
+          if (cancelled) return;
           setValidation((prev) => {
-            if (prev && prev.issues.length > 0 && letterDetails.length > 0) return res;
-            if (res.hasDuplicateCertificate || res.hasActiveDuplicateRequest) return res;
-            return null;
+            if (res.hasDuplicateCertificate || res.hasActiveDuplicateRequest) {
+              return res;
+            }
+            if (prev?.hasDuplicateCertificate || prev?.hasActiveDuplicateRequest) {
+              return null;
+            }
+            return prev;
           });
         })
         .catch(() => {
           // Silent background check
         });
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [registerNo, resolvedPurpose, academicYear, studentName, department, letterDetails]);
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // Intentionally scoped to uniqueness key fields to avoid API spam while typing
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registerNo, resolvedPurpose, academicYear]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -145,7 +159,7 @@ export function ApplicationForm({
   };
 
   const fieldErrors = (field: string) =>
-    validation?.errors.filter((i) => i.field === field) ?? [];
+    (validation?.errors ?? []).filter((i) => i.field === field);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

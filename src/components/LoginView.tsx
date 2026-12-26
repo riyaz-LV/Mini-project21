@@ -5,13 +5,14 @@ import type { AppMeta, UserRole } from '../types';
 
 interface LoginViewProps {
   meta: AppMeta;
+  notice?: string | null;
   onAuthenticated: (auth: AuthResponse) => void;
 }
 
 const CAMPUS_IMAGE_URL = '/src/assets/images/campus_architecture_1798023439543.jpg';
 const CREST_IMAGE_URL = '/src/assets/images/college_crest_1798023438281.jpg';
 
-export function LoginView({ meta, onAuthenticated }: LoginViewProps) {
+export function LoginView({ meta, notice, onAuthenticated }: LoginViewProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -225,6 +226,15 @@ export function LoginView({ meta, onAuthenticated }: LoginViewProps) {
               Register Student
             </button>
           </div>
+
+          {notice && !error && (
+            <div
+              role="status"
+              className="mb-5 px-4 py-3 text-sm text-blue-900 bg-blue-50 border border-blue-200 rounded-md"
+            >
+              {notice}
+            </div>
+          )}
 
           {error && (
             <div

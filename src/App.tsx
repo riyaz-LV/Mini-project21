@@ -11,8 +11,8 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import { type AuthResponse, api, setSessionTokens } from './api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { type AuthResponse, api, setOnUnauthorized, setSessionTokens } from './api';
 import { ApplicationForm } from './components/ApplicationForm';
 import { CertificateModal } from './components/CertificateModal';
 import {
@@ -80,6 +80,7 @@ export default function App() {
   const [meta, setMeta] = useState<AppMeta>(DEFAULT_META);
   const [user, setUser] = useState<SafeUser | null>(null);
   const [profile, setProfile] = useState<StudentProfile | null>(null);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [crestFailed, setCrestFailed] = useState(false);
@@ -97,9 +98,12 @@ export default function App() {
   // Filters & interaction state
   const [statusFilter, setStatusFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [certSearch, setCertSearch] = useState('');
+  const [debouncedCertSearch, setDebouncedCertSearch] = useState('');
   const [prefillRequest, setPrefillRequest] = useState<BonafideRequest | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; message: string } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   // Certificate preview modal
   const [certModalData, setCertModalData] = useState<{
@@ -108,27 +112,95 @@ export default function App() {
     student_profile: StudentProfile | null;
   } | null>(null);
 
+  const clearClientState = useCallback((notice: string | null = null) => {
+    setUser(null);
+    setProfile(null);
+    setSummary(null);
+    setReports(null);
+    setRequests([]);
+    setCertificates([]);
+    setAuditLogs([]);
+    setCertModalData(null);
+    setPrefillRequest(null);
+    setMobileMenuOpen(false);
+    setStatusFilter('All');
+    setSearchQuery('');
+    setDebouncedSearch('');
+    setCertSearch('');
+    setDebouncedCertSearch('');
+    setActiveTab('overview');
+    setToast(null);
+    setLoginNotice(notice);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
+  // Automatically redirect cleanly to Login on any 401 session expiry
+  useEffect(() => {
+    setOnUnauthorized((message) => {
+      clearClientState(message || 'Your session expired. Please sign in again.');
+    });
+    return () => setOnUnauthorized(null);
+  }, [clearClientState]);
+
   const showToast = useCallback((type: 'ok' | 'err', message: string) => {
     setToast({ type, message });
-    window.setTimeout(() => {
-      setToast((curr) => (curr?.message === message ? null : curr));
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
     }, 4500);
   }, []);
 
   useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Close Certificate preview on Escape
+  useEffect(() => {
+    if (!certModalData) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCertModalData(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [certModalData]);
+
+  // Debounce search inputs so typing never spams serverless API calls
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearch(searchQuery), 250);
+    return () => window.clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedCertSearch(certSearch), 250);
+    return () => window.clearTimeout(t);
+  }, [certSearch]);
+
+  useEffect(() => {
     api
       .getMeta()
-      .then((res) => setMeta(res))
+      .then((res) => {
+        if (res && res.collegeName) setMeta(res);
+      })
       .catch(() => {
-        // Use fallback meta
+        // Keep fallback metadata
       });
   }, []);
 
   const refreshSummary = useCallback(async () => {
     try {
       const res = await api.getDashboardSummary();
-      setSummary(res.summary);
-      setReports(res.reports);
+      if (res?.summary) setSummary(res.summary);
+      setReports(res?.reports ?? null);
     } catch {
       // ignore transient error
     }
@@ -137,52 +209,70 @@ export default function App() {
   const refreshRequests = useCallback(async () => {
     setLoadingRequests(true);
     try {
-      const res = await api.getRequests({ status: statusFilter, search: searchQuery });
-      setRequests(res.requests);
+      const res = await api.getRequests({ status: statusFilter, search: debouncedSearch });
+      setRequests(Array.isArray(res?.requests) ? res.requests : []);
     } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Unable to load applications.');
+      if (user) {
+        showToast('err', err instanceof Error ? err.message : 'Unable to load applications.');
+      }
     } finally {
       setLoadingRequests(false);
     }
-  }, [statusFilter, searchQuery, showToast]);
+  }, [statusFilter, debouncedSearch, showToast, user]);
 
   const refreshCertificates = useCallback(async () => {
     setLoadingCerts(true);
     try {
-      const res = await api.getCertificates(certSearch);
-      setCertificates(res.certificates);
+      const res = await api.getCertificates(debouncedCertSearch);
+      setCertificates(Array.isArray(res?.certificates) ? res.certificates : []);
     } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Unable to load certificates.');
+      if (user) {
+        showToast('err', err instanceof Error ? err.message : 'Unable to load certificates.');
+      }
     } finally {
       setLoadingCerts(false);
     }
-  }, [certSearch, showToast]);
+  }, [debouncedCertSearch, showToast, user]);
 
   const refreshAuditLogs = useCallback(async () => {
     if (user?.role !== 'admin') return;
     setLoadingLogs(true);
     try {
       const res = await api.getAuditLogs();
-      setAuditLogs(res.logs);
+      setAuditLogs(Array.isArray(res?.logs) ? res.logs : []);
     } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Unable to load audit logs.');
+      if (user) {
+        showToast('err', err instanceof Error ? err.message : 'Unable to load audit logs.');
+      }
     } finally {
       setLoadingLogs(false);
     }
-  }, [user?.role, showToast]);
+  }, [user, showToast]);
 
+  // Initial load on sign-in
   useEffect(() => {
     if (!user) return;
     void refreshSummary();
-    void refreshRequests();
-    void refreshCertificates();
     if (user.role === 'admin') {
       void refreshAuditLogs();
     }
-  }, [user, refreshSummary, refreshRequests, refreshCertificates, refreshAuditLogs]);
+  }, [user, refreshSummary, refreshAuditLogs]);
+
+  // Requests list updates only when statusFilter or debounced search changes
+  useEffect(() => {
+    if (!user) return;
+    void refreshRequests();
+  }, [user, refreshRequests]);
+
+  // Certificates list updates only when debounced certificate search changes
+  useEffect(() => {
+    if (!user) return;
+    void refreshCertificates();
+  }, [user, refreshCertificates]);
 
   const handleAuthenticated = (auth: AuthResponse) => {
     setSessionTokens(auth.token, auth.csrfToken);
+    setLoginNotice(null);
     setUser(auth.user);
     setProfile(auth.profile);
     setStatusFilter(
@@ -193,22 +283,18 @@ export default function App() {
           : 'All'
     );
     setSearchQuery('');
+    setDebouncedSearch('');
     setCertSearch('');
+    setDebouncedCertSearch('');
     setPrefillRequest(null);
     setActiveTab('overview');
   };
 
-  const handleLogout = async () => {
-    await api.logout();
-    setUser(null);
-    setProfile(null);
-    setSummary(null);
-    setReports(null);
-    setRequests([]);
-    setCertificates([]);
-    setAuditLogs([]);
-    setCertModalData(null);
-    setPrefillRequest(null);
+  // Instant, infallible sign-out: clears client state immediately so users are never trapped
+  const handleLogout = () => {
+    const logoutCall = api.logout();
+    clearClientState('You have been signed out successfully.');
+    void logoutCall;
   };
 
   const handleOpenCertificate = async (certificateNo: string) => {
@@ -223,6 +309,8 @@ export default function App() {
   const handleApplicationSubmitted = async (req: BonafideRequest) => {
     setPrefillRequest(null);
     setStatusFilter('All');
+    setSearchQuery('');
+    setDebouncedSearch('');
     setActiveTab('applications');
     showToast('ok', `Application ${req.request_code} submitted. Status: Pending Incharge.`);
     await Promise.all([refreshSummary(), refreshRequests()]);
@@ -270,7 +358,13 @@ export default function App() {
   };
 
   if (!user) {
-    return <LoginView meta={meta} onAuthenticated={handleAuthenticated} />;
+    return (
+      <LoginView
+        meta={meta}
+        notice={loginNotice}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
   }
 
   const navItems: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> =
@@ -304,7 +398,11 @@ export default function App() {
     user.role === 'student'
       ? [
           { label: 'Total Applications', value: summary?.total ?? 0, tone: 'text-slate-900' },
-          { label: 'Pending Review', value: (summary?.pendingIncharge ?? 0) + (summary?.pendingAdmin ?? 0), tone: 'text-amber-700' },
+          {
+            label: 'Pending Review',
+            value: (summary?.pendingIncharge ?? 0) + (summary?.pendingAdmin ?? 0),
+            tone: 'text-amber-700',
+          },
           { label: 'Issued Certificates', value: summary?.issued ?? 0, tone: 'text-emerald-700' },
           { label: 'Rejected', value: summary?.rejected ?? 0, tone: 'text-red-700' },
         ]
@@ -442,7 +540,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             {user.role === 'student' && activeTab !== 'apply' && (
               <button
                 type="button"
@@ -456,6 +554,14 @@ export default function App() {
                 Apply Now
               </button>
             )}
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap lg:hidden"
+            >
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              Sign Out
+            </button>
           </div>
         </header>
 
@@ -624,14 +730,20 @@ export default function App() {
           )}
 
           {/* Student Profile */}
-          {activeTab === 'profile' && user.role === 'student' && profile && (
-            <StudentProfileView
-              profile={profile}
-              onUpdated={(updated) => {
-                setProfile(updated);
-                showToast('ok', 'Profile updated.');
-              }}
-            />
+          {activeTab === 'profile' && user.role === 'student' && (
+            profile ? (
+              <StudentProfileView
+                profile={profile}
+                onUpdated={(updated) => {
+                  setProfile(updated);
+                  showToast('ok', 'Profile updated.');
+                }}
+              />
+            ) : (
+              <div className="max-w-2xl bg-white border border-slate-200 rounded-lg p-6 text-sm text-slate-600">
+                Student profile details are not available right now. Please sign out and sign in again.
+              </div>
+            )
           )}
         </main>
       </div>
