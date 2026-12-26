@@ -19,33 +19,86 @@ import {
   validateApplication,
 } from './validation.ts';
 
-interface SessionEntry {
+interface SignedSessionPayload {
   userId: number;
   csrfToken: string;
-  createdAt: number;
-  expiresAt: number;
+  iat: number;
+  exp: number;
 }
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
-const sessions = new Map<string, SessionEntry>();
+const SESSION_SIGNING_SECRET =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length > 0
+    ? process.env.SESSION_SECRET.trim()
+    : crypto.randomBytes(32).toString('hex');
+const revokedTokens = new Map<string, number>();
 
 interface AuthenticatedRequest extends Request {
   authUser?: SafeUser;
   authToken?: string;
+  authTokenExp?: number;
   csrfToken?: string;
 }
 
+function pruneRevokedTokens(): void {
+  const now = Date.now();
+  for (const [token, exp] of revokedTokens.entries()) {
+    if (exp < now) revokedTokens.delete(token);
+  }
+}
+
+function signSessionPayload(payload: SignedSessionPayload): string {
+  const body = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .update(body)
+    .digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function verifySessionToken(token: string): SignedSessionPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  if (!body || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .update(body)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf-8')) as Partial<SignedSessionPayload>;
+    if (
+      typeof parsed.userId !== 'number' ||
+      typeof parsed.csrfToken !== 'string' ||
+      typeof parsed.iat !== 'number' ||
+      typeof parsed.exp !== 'number'
+    ) {
+      return null;
+    }
+    return parsed as SignedSessionPayload;
+  } catch {
+    return null;
+  }
+}
+
 function createSession(userId: number): { token: string; csrfToken: string } {
-  const token = crypto.randomBytes(32).toString('hex');
   const csrfToken = crypto.randomBytes(24).toString('hex');
   const now = Date.now();
-  sessions.set(token, {
+  const payload: SignedSessionPayload = {
     userId,
     csrfToken,
-    createdAt: now,
-    expiresAt: now + SESSION_TTL_MS,
-  });
-  return { token, csrfToken };
+    iat: now,
+    exp: now + SESSION_TTL_MS,
+  };
+  return { token: signSessionPayload(payload), csrfToken };
 }
 
 function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -55,16 +108,19 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
     return;
   }
   const token = header.slice('Bearer '.length).trim();
-  const session = sessions.get(token);
-  if (!session || session.expiresAt < Date.now()) {
-    if (session) sessions.delete(token);
+  pruneRevokedTokens();
+  if (revokedTokens.has(token)) {
+    res.status(401).json({ error: 'Your session has ended. Please sign in again.' });
+    return;
+  }
+  const session = verifySessionToken(token);
+  if (!session || session.exp < Date.now()) {
     res.status(401).json({ error: 'Your session has expired. Please sign in again.' });
     return;
   }
   const db = getDb();
   const user = db.users.find((u) => u.id === session.userId);
   if (!user) {
-    sessions.delete(token);
     res.status(401).json({ error: 'User account not found.' });
     return;
   }
@@ -86,6 +142,7 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
 
   req.authUser = toSafeUser(user);
   req.authToken = token;
+  req.authTokenExp = session.exp;
   req.csrfToken = session.csrfToken;
   next();
 }
@@ -113,10 +170,19 @@ export function createApiApp(): Express {
   // Initialize database on startup
   getDb();
 
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      runtime: process.env.VERCEL ? 'vercel-serverless' : 'node-server',
+      sessionSecretConfigured: Boolean(process.env.SESSION_SECRET?.trim()),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   app.get('/api/meta', (_req, res) => {
     res.json({
-      collegeName: 'St. Xavier Institute of Engineering & Technology',
-      collegeLocation: 'Chennai, Tamil Nadu — Affiliated to Anna University',
+      collegeName: 'E.G.S. Pillay Engineering College',
+      collegeLocation: 'Nagapattinam, Tamil Nadu — Autonomous · Affiliated to Anna University',
       departments: STANDARD_DEPARTMENTS,
       purposes: STANDARD_PURPOSES,
       academicYears: ['2025-2026', '2026-2027', '2027-2028'],
@@ -330,7 +396,9 @@ export function createApiApp(): Express {
   });
 
   app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
-    if (req.authToken) sessions.delete(req.authToken);
+    if (req.authToken) {
+      revokedTokens.set(req.authToken, req.authTokenExp ?? Date.now() + SESSION_TTL_MS);
+    }
     const db = getDb();
     appendAuditLog(db, {
       user_id: req.authUser!.id,
@@ -858,6 +926,11 @@ export function createApiApp(): Express {
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('API error:', err);
+    res.status(500).json({ error: 'Internal server error. Please try again.' });
   });
 
   return app;

@@ -76,10 +76,29 @@ Verify database connection in your browser at `http://127.0.0.1:5000/api/health`
 
 ## Deploying to Vercel
 
-1. Push this project to a GitHub repository.
-2. Open [vercel.com/new](https://vercel.com/new) and import that repository.
-3. Keep the default Vite settings (`Build Command: npm run build`, `Output Directory: dist`).
-4. Note: Vercel hosts the static frontend cleanly (`vercel.json` is already included). Because the Express backend uses a persistent local file store (`data/smart_bonafide_store.json`), deploy the full-stack server via **Publish** (Cloud Run) or connect a hosted database (MySQL/Postgres/Firestore) before moving backend API routes to Vercel Serverless Functions.
+This project is fully configured for Vercel out of the box via:
+- `vercel.json` (Vite build, `/api/:path*` rewrite to `/api`, SPA fallback, `includeFiles: "server/**"`, cache & security headers)
+- `api/index.ts` (Express serverless entry point with stateless HMAC-signed sessions)
+- `.npmrc` (`legacy-peer-deps=true` so `npm install` never fails with `ERESOLVE`)
+- `.vercelignore` (excludes `flask_backend/`, local `data/`, and screenshots from Vercel builds)
+
+### Steps
+1. Push all project files to your GitHub repository (`riyaz-LV/Mini-project21`).
+2. In Vercel (`vercel.com/new` or your existing project), keep these settings:
+   - **Framework Preset:** `Vite`
+   - **Root Directory:** `./`
+   - **Install Command:** `npm install --legacy-peer-deps`
+   - **Build Command:** `npm run build`
+   - **Output Directory:** `dist`
+3. Under **Project Settings → Environment Variables**, add:
+   - `SESSION_SECRET` = a long random string (recommended so sign-in tokens stay valid across Vercel serverless cold starts/instances)
+   - *(Optional)* `DEMO_STUDENT_PASSWORD`, `DEMO_INCHARGE_PASSWORD`, `DEMO_ADMIN_PASSWORD`
+4. Click **Deploy** (or **Redeploy**).
+5. Verify the deployment:
+   - Open `https://<your-app>.vercel.app/api/health` — confirm it returns `{ "ok": true, "runtime": "vercel-serverless", ... }`.
+   - Open `https://<your-app>.vercel.app` and test signing in with the Student, Class Incharge, or Admin demo role buttons.
+
+> **Important Note on Storage:** Vercel serverless functions have an ephemeral `/tmp` filesystem. Submitted applications work smoothly inside an active warm instance for demos, while permanent multi-user storage across cold starts requires a hosted database (e.g., MySQL, Postgres, or Firestore) or running `flask_backend/` locally with MySQL 8.
 
 ---
 

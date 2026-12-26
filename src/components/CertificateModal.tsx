@@ -75,7 +75,7 @@ export function CertificateModal({
                 <div className="w-20 h-20 shrink-0 flex items-center justify-center bg-white">
                   {crestFailed ? (
                     <div className="w-16 h-16 border-2 border-blue-900 flex items-center justify-center text-blue-900 font-serif font-bold text-lg">
-                      SX
+                      EGS
                     </div>
                   ) : (
                     <img

@@ -47,8 +47,8 @@ type NavTab =
   | 'profile';
 
 const DEFAULT_META: AppMeta = {
-  collegeName: 'St. Xavier Institute of Engineering & Technology',
-  collegeLocation: 'Chennai, Tamil Nadu — Affiliated to Anna University',
+  collegeName: 'E.G.S. Pillay Engineering College',
+  collegeLocation: 'Nagapattinam, Tamil Nadu — Autonomous · Affiliated to Anna University',
   departments: [
     'Computer Science and Engineering',
     'Information Technology',
@@ -344,7 +344,7 @@ export default function App() {
             <div className="w-8 h-8 shrink-0 flex items-center justify-center">
               {crestFailed ? (
                 <div className="w-8 h-8 bg-blue-950 text-white rounded flex items-center justify-center font-serif font-bold text-xs">
-                  SX
+                  EGS
                 </div>
               ) : (
                 <img

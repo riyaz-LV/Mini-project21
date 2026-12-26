@@ -106,7 +106,7 @@ export function LoginView({ meta, onAuthenticated }: LoginViewProps) {
         <div className="relative z-10 p-10 flex items-center gap-3.5">
           <div className="w-11 h-11 bg-white rounded-md p-1 flex items-center justify-center shrink-0">
             {crestFailed ? (
-              <span className="font-serif font-bold text-blue-950 text-sm">SX</span>
+              <span className="font-serif font-bold text-blue-950 text-xs">EGS</span>
             ) : (
               <img
                 src={CREST_IMAGE_URL}
@@ -158,7 +158,7 @@ export function LoginView({ meta, onAuthenticated }: LoginViewProps) {
           <div className="lg:hidden flex items-center gap-3 mb-8 pb-5 border-b border-slate-200">
             <div className="w-10 h-10 bg-white border border-slate-200 rounded-md p-1 flex items-center justify-center shrink-0">
               {crestFailed ? (
-                <span className="font-serif font-bold text-blue-950 text-xs">SX</span>
+                <span className="font-serif font-bold text-blue-950 text-[10px]">EGS</span>
               ) : (
                 <img
                   src={CREST_IMAGE_URL}

@@ -1,0 +1,9 @@
+# Exclude local Python Flask export & non-web files from Vercel builds
+flask_backend/
+data/
+public/assets/aistudio/
+*.log
+.env*
+!.env.example
+node_modules/
+dist/

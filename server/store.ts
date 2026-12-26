@@ -347,22 +347,26 @@ function createInitialStore(): DatabaseSchema {
 let cachedDb: DatabaseSchema | null = null;
 
 function ensureDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+  } catch {
+    // Fallback to in-memory cache if filesystem is unavailable
   }
 }
 
 export function getDb(): DatabaseSchema {
   if (cachedDb) return cachedDb;
   ensureDir();
-  if (fs.existsSync(STORE_PATH)) {
-    try {
+  try {
+    if (fs.existsSync(STORE_PATH)) {
       const raw = fs.readFileSync(STORE_PATH, 'utf-8');
       cachedDb = JSON.parse(raw) as DatabaseSchema;
       return cachedDb;
-    } catch {
-      // Recover cleanly with fresh store if corrupted
     }
+  } catch {
+    // Recover cleanly with fresh store if unreadable or corrupted
   }
   cachedDb = createInitialStore();
   saveDb(cachedDb);
@@ -370,11 +374,15 @@ export function getDb(): DatabaseSchema {
 }
 
 export function saveDb(db: DatabaseSchema): void {
-  ensureDir();
-  const tmpPath = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
-  fs.renameSync(tmpPath, STORE_PATH);
   cachedDb = db;
+  ensureDir();
+  try {
+    const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
+    fs.renameSync(tmpPath, STORE_PATH);
+  } catch {
+    // Keep updated in-memory cache when disk write is unavailable on serverless
+  }
 }
 
 export function appendAuditLog(
