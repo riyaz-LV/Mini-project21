@@ -1,7 +1,13 @@
-# Exclude local Python Flask export & non-web files from Vercel builds
+# Exclude non-Vercel files so Vercel deploys pure Vite + Firebase SPA cleanly
+api/
+server/
+server.ts
 flask_backend/
 data/
 public/assets/aistudio/
+security_spec.md
+firestore.rules
+eslint.config.mjs
 *.log
 .env*
 !.env.example

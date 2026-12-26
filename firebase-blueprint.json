@@ -1,0 +1,223 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account and student profile record (PII-isolated).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 150 },
+        "registerNo": { "type": "string", "minLength": 0, "maxLength": 16, "pattern": "^$|^[A-Z0-9]{6,16}$" },
+        "department": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "batchYear": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "semester": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "section": { "type": "string", "minLength": 0, "maxLength": 4 },
+        "guardianName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 15, "pattern": "^$|^\\d{10}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "name",
+        "email",
+        "registerNo",
+        "department",
+        "batchYear",
+        "semester",
+        "section",
+        "guardianName",
+        "phone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffRole": {
+      "title": "StaffRole",
+      "description": "Admin-managed role assignment for Class Incharge and Admin accounts.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["incharge", "admin"] },
+        "department": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 150 },
+        "assignedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "department", "displayName", "email", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "BonafideRequest": {
+      "title": "BonafideRequest",
+      "description": "Student Bonafide Certificate application with 3-stage workflow and embedded student snapshot.",
+      "type": "object",
+      "properties": {
+        "requestCode": { "type": "string", "minLength": 5, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "registerNo": { "type": "string", "minLength": 6, "maxLength": 16, "pattern": "^[A-Z0-9]{6,16}$" },
+        "department": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "academicYear": { "type": "string", "minLength": 9, "maxLength": 9, "pattern": "^\\d{4}-\\d{4}$" },
+        "purpose": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "purposeNormalized": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "letterDetails": { "type": "string", "minLength": 20, "maxLength": 1000 },
+        "status": {
+          "type": "string",
+          "enum": ["Pending Incharge", "Pending Admin", "Issued", "Rejected"]
+        },
+        "inchargeRemarks": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "adminRemarks": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "inchargeReviewedBy": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "inchargeReviewedAt": { "type": "string", "format": "date-time" },
+        "adminReviewedBy": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "adminReviewedAt": { "type": "string", "format": "date-time" },
+        "linkedCertificateNo": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "duplicateKey": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "errorFlagCodes": { "type": "array", "description": "Bounded list (max 10) of non-blocking warning codes." },
+        "errorFlagMessages": { "type": "array", "description": "Bounded list (max 10) of non-blocking warning messages." },
+        "batchYear": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "semester": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "section": { "type": "string", "minLength": 0, "maxLength": 4 },
+        "guardianName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 15 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestCode",
+        "studentUid",
+        "studentName",
+        "registerNo",
+        "department",
+        "academicYear",
+        "purpose",
+        "purposeNormalized",
+        "letterDetails",
+        "status",
+        "inchargeRemarks",
+        "adminRemarks",
+        "inchargeReviewedBy",
+        "inchargeReviewedAt",
+        "adminReviewedBy",
+        "adminReviewedAt",
+        "linkedCertificateNo",
+        "duplicateKey",
+        "errorFlagCodes",
+        "errorFlagMessages",
+        "batchYear",
+        "semester",
+        "section",
+        "guardianName",
+        "phone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Certificate": {
+      "title": "Certificate",
+      "description": "Issued official Bonafide Certificate record.",
+      "type": "object",
+      "properties": {
+        "certificateNo": { "type": "string", "minLength": 6, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "registerNo": { "type": "string", "minLength": 6, "maxLength": 16, "pattern": "^[A-Z0-9]{6,16}$" },
+        "department": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "academicYear": { "type": "string", "minLength": 9, "maxLength": 9, "pattern": "^\\d{4}-\\d{4}$" },
+        "purpose": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "purposeNormalized": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "duplicateKey": { "type": "string", "minLength": 6, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "issueDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "issuedBy": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "letterDetails": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "batchYear": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "semester": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "section": { "type": "string", "minLength": 0, "maxLength": 4 },
+        "guardianName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["Active", "Revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "certificateNo",
+        "requestId",
+        "studentUid",
+        "studentName",
+        "registerNo",
+        "department",
+        "academicYear",
+        "purpose",
+        "purposeNormalized",
+        "duplicateKey",
+        "issueDate",
+        "issuedBy",
+        "letterDetails",
+        "batchYear",
+        "semester",
+        "section",
+        "guardianName",
+        "status",
+        "createdAt"
+      ]
+    },
+    "CertificateKey": {
+      "title": "CertificateKey",
+      "description": "Non-PII uniqueness lock document preventing duplicate certificate issuance for the same student, purpose, and academic year.",
+      "type": "object",
+      "properties": {
+        "certificateId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "certificateNo": { "type": "string", "minLength": 6, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "registerNo": { "type": "string", "minLength": 6, "maxLength": 16, "pattern": "^[A-Z0-9]{6,16}$" },
+        "purposeNormalized": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "academicYear": { "type": "string", "minLength": 9, "maxLength": 9, "pattern": "^\\d{4}-\\d{4}$" },
+        "status": { "type": "string", "enum": ["Active", "Revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["certificateId", "certificateNo", "registerNo", "purposeNormalized", "academicYear", "status", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only immutable audit log entry for security and workflow events.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["student", "incharge", "admin"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[A-Z0-9_]+$" },
+        "targetType": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "details": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "targetType", "targetId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account and student profile documents readable only by the owner or verified Admin."
+    },
+    "/staff_roles/{uid}": {
+      "schema": { "$ref": "#/entities/StaffRole" },
+      "description": "Admin-managed role registry assigning Class Incharge (with department) or Admin privileges."
+    },
+    "/bonafide_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/BonafideRequest" },
+      "description": "Student Bonafide Certificate applications progressing through Pending Incharge -> Pending Admin -> Issued or Rejected."
+    },
+    "/certificates/{certificateId}": {
+      "schema": { "$ref": "#/entities/Certificate" },
+      "description": "Official issued Bonafide Certificate records scoped to student owner, department incharge, or admin."
+    },
+    "/certificate_keys/{keyId}": {
+      "schema": { "$ref": "#/entities/CertificateKey" },
+      "description": "Atomic non-PII uniqueness lock documents preventing duplicate certificate issuance."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only workflow and duplicate-prevention audit trail readable only by Admins."
+    }
+  }
+}

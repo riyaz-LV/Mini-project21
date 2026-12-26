@@ -1,5 +1,6 @@
 import { AlertTriangle, Eye, FileText, RotateCcw, Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { friendlyErrorMessage } from '../lib/firebase';
 import type { BonafideRequest, UserRole } from '../types';
 import { StatusText, formatDateTime, formatShortDate } from './StatusText';
 
@@ -11,8 +12,8 @@ interface RequestTableProps {
   searchQuery: string;
   onStatusFilterChange: (value: string) => void;
   onSearchChange: (value: string) => void;
-  onInchargeDecision?: (id: number, decision: 'approve' | 'reject', remarks: string) => Promise<void>;
-  onAdminDecision?: (id: number, decision: 'approve' | 'reject', remarks: string) => Promise<void>;
+  onInchargeDecision?: (req: BonafideRequest, decision: 'approve' | 'reject', remarks: string) => Promise<void>;
+  onAdminDecision?: (req: BonafideRequest, decision: 'approve' | 'reject', remarks: string) => Promise<void>;
   onOpenCertificate: (certificateNo: string) => void;
   onReapply?: (req: BonafideRequest) => void;
   emptyActionLabel?: string;
@@ -70,14 +71,14 @@ export function RequestTable({
     setBusy(true);
     try {
       if (role === 'incharge' && onInchargeDecision) {
-        await onInchargeDecision(selected.id, decision, remarks.trim());
+        await onInchargeDecision(selected, decision, remarks.trim());
       } else if (role === 'admin' && onAdminDecision) {
-        await onAdminDecision(selected.id, decision, remarks.trim());
+        await onAdminDecision(selected, decision, remarks.trim());
       }
       setSelected(null);
       setRemarks('');
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to save decision.');
+      setActionError(friendlyErrorMessage(err, 'Unable to save decision.'));
     } finally {
       setBusy(false);
     }
@@ -153,7 +154,7 @@ export function RequestTable({
                 <td colSpan={role === 'student' ? 6 : 8} className="py-12 px-4 text-center">
                   <p className="text-sm font-medium text-slate-900">No applications found</p>
                   <p className="mt-1 text-xs text-slate-500">
-                    Try adjusting your status filter or search query.
+                    Try adjusting your status filter or submit a new application.
                   </p>
                   {emptyActionLabel && onEmptyAction && (
                     <button
@@ -170,50 +171,46 @@ export function RequestTable({
               requests.map((req) => (
                 <tr key={req.id} className="hover:bg-slate-50/80 transition-colors">
                   <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">
-                    {req.request_code}
+                    {req.requestCode}
                   </td>
                   {role !== 'student' && (
                     <>
                       <td className="py-3 px-4 text-slate-900 font-medium whitespace-nowrap">
-                        <div>{req.student_name}</div>
+                        <div>{req.studentName}</div>
                         <div className="text-[11px] font-normal text-slate-500 truncate max-w-[200px]">
                           {req.department}
                         </div>
                       </td>
                       <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
-                        {req.register_no}
+                        {req.registerNo}
                       </td>
                     </>
                   )}
                   <td className="py-3 px-4 text-slate-900">
                     <div className="font-medium text-xs sm:text-sm">{req.purpose}</div>
-                    {req.duplicate_certificate_no && (
-                      <div className="mt-0.5 text-[11px] text-amber-800">
-                        Existing cert: {req.duplicate_certificate_no}
-                      </div>
-                    )}
-                    {!req.duplicate_certificate_no && (req.error_flags ?? []).length > 0 && (
+                    {req.errorFlagMessages.length > 0 && (
                       <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-amber-700">
                         <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                        {(req.error_flags ?? []).length} review note{(req.error_flags ?? []).length > 1 ? 's' : ''}
+                        {req.errorFlagMessages.length} review note
+                        {req.errorFlagMessages.length > 1 ? 's' : ''}
                       </div>
                     )}
                   </td>
                   <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">
-                    {req.academic_year}
+                    {req.academicYear}
                   </td>
                   <td className="py-3 px-4 whitespace-nowrap">
                     <StatusText status={req.status} />
                   </td>
                   <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap tabular-nums">
-                    {formatShortDate(req.created_at)}
+                    {formatShortDate(req.createdAt)}
                   </td>
                   <td className="py-3 px-4 text-right whitespace-nowrap">
                     <div className="inline-flex items-center justify-end gap-2">
-                      {req.status === 'Issued' && req.linked_certificate_no && (
+                      {req.status === 'Issued' && req.linkedCertificateNo && (
                         <button
                           type="button"
-                          onClick={() => onOpenCertificate(req.linked_certificate_no!)}
+                          onClick={() => onOpenCertificate(req.linkedCertificateNo)}
                           className="inline-flex items-center gap-1 text-xs font-medium text-blue-900 hover:underline cursor-pointer"
                         >
                           <FileText className="w-3.5 h-3.5" aria-hidden="true" />
@@ -262,15 +259,15 @@ export function RequestTable({
           }}
         >
           <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-xl">
-            <div className="sticky top-0 flex items-center justify-between gap-4 px-6 py-4 bg-white border-b border-slate-200">
+            <div className="sticky top-0 flex items-center justify-between gap-4 px-5 sm:px-6 py-4 bg-white border-b border-slate-200">
               <div>
                 <h3 id="request-detail-title" className="text-base font-semibold text-slate-900">
-                  Application {selected.request_code}
+                  Application {selected.requestCode}
                 </h3>
                 <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
                   <StatusText status={selected.status} />
                   <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">Submitted {formatDateTime(selected.created_at)}</span>
+                  <span className="tabular-nums">Submitted {formatDateTime(selected.createdAt)}</span>
                 </div>
               </div>
               <button
@@ -283,41 +280,16 @@ export function RequestTable({
               </button>
             </div>
 
-            <div className="p-6 space-y-5">
-              {/* Duplicate Certificate Alert for Reviewers */}
-              {selected.duplicate_certificate_no && (
-                <div className="p-4 bg-amber-50 border border-amber-300 rounded-md text-xs text-amber-950">
-                  <p className="font-semibold">
-                    Certificate already issued for this purpose and academic year.
-                  </p>
-                  <p className="mt-1 text-amber-900">
-                    Existing certificate number:{' '}
-                    <span className="font-mono font-semibold">{selected.duplicate_certificate_no}</span>.
-                    Approving a duplicate certificate is blocked by the system.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const certNo = selected.duplicate_certificate_no!;
-                      setSelected(null);
-                      onOpenCertificate(certNo);
-                    }}
-                    className="mt-2 font-medium text-blue-900 underline cursor-pointer"
-                  >
-                    Open existing certificate
-                  </button>
-                </div>
-              )}
-
+            <div className="p-5 sm:p-6 space-y-5">
               {/* Student Details Grid */}
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 text-sm">
                 <div>
                   <dt className="text-xs text-slate-500">Student Name</dt>
-                  <dd className="mt-0.5 font-medium text-slate-900">{selected.student_name}</dd>
+                  <dd className="mt-0.5 font-medium text-slate-900">{selected.studentName}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500">Register Number</dt>
-                  <dd className="mt-0.5 font-mono font-medium text-slate-900">{selected.register_no}</dd>
+                  <dd className="mt-0.5 font-mono font-medium text-slate-900">{selected.registerNo}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500">Department</dt>
@@ -325,26 +297,26 @@ export function RequestTable({
                 </div>
                 <div>
                   <dt className="text-xs text-slate-500">Academic Year</dt>
-                  <dd className="mt-0.5 font-mono text-slate-900">{selected.academic_year}</dd>
+                  <dd className="mt-0.5 font-mono text-slate-900">{selected.academicYear}</dd>
                 </div>
                 <div className="sm:col-span-2">
                   <dt className="text-xs text-slate-500">Purpose</dt>
                   <dd className="mt-0.5 font-medium text-slate-900">{selected.purpose}</dd>
                 </div>
-                {selected.student_profile && (
+                {(selected.batchYear || selected.semester || selected.guardianName || selected.phone) && (
                   <>
                     <div>
                       <dt className="text-xs text-slate-500">Batch / Semester / Section</dt>
                       <dd className="mt-0.5 text-xs text-slate-800">
-                        {selected.student_profile.batch_year} · Sem {selected.student_profile.semester} · Sec{' '}
-                        {selected.student_profile.section}
+                        {selected.batchYear || '—'} · Sem {selected.semester || '—'} · Sec{' '}
+                        {selected.section || '—'}
                       </dd>
                     </div>
                     <div>
                       <dt className="text-xs text-slate-500">Guardian / Contact</dt>
                       <dd className="mt-0.5 text-xs text-slate-800">
-                        {selected.student_profile.guardian_name || '—'} ·{' '}
-                        <span className="font-mono">{selected.student_profile.phone || '—'}</span>
+                        {selected.guardianName || '—'} ·{' '}
+                        <span className="font-mono">{selected.phone || '—'}</span>
                       </dd>
                     </div>
                   </>
@@ -355,21 +327,21 @@ export function RequestTable({
               <div className="pt-4 border-t border-slate-200">
                 <p className="text-xs text-slate-500 mb-1.5">Required Letter Details</p>
                 <p className="text-sm text-slate-800 leading-relaxed bg-slate-50 border border-slate-200 rounded-md p-3.5">
-                  {selected.letter_details}
+                  {selected.letterDetails}
                 </p>
               </div>
 
               {/* Validation Review Notes */}
-              {(selected.error_flags ?? []).length > 0 && (
+              {selected.errorFlagMessages.length > 0 && (
                 <div className="pt-4 border-t border-slate-200">
                   <p className="text-xs font-semibold text-amber-900 mb-2">
                     Validation Review Notes
                   </p>
                   <ul className="space-y-1.5 text-xs text-amber-800">
-                    {(selected.error_flags ?? []).map((flag, i) => (
+                    {selected.errorFlagMessages.map((msg, i) => (
                       <li key={i} className="flex items-start gap-2">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-                        <span>{flag.message}</span>
+                        <span>{msg}</span>
                       </li>
                     ))}
                   </ul>
@@ -377,33 +349,33 @@ export function RequestTable({
               )}
 
               {/* Reviewer Remarks History */}
-              {(selected.incharge_remarks || selected.admin_remarks) && (
+              {(selected.inchargeRemarks || selected.adminRemarks) && (
                 <div className="pt-4 border-t border-slate-200 space-y-3">
                   <p className="text-xs font-semibold text-slate-900">Review History</p>
-                  {selected.incharge_remarks && (
+                  {selected.inchargeRemarks && (
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-md text-xs">
                       <p className="font-medium text-slate-900">
-                        Class Incharge ({selected.incharge_reviewed_by || 'Reviewer'})
-                        {selected.incharge_reviewed_at && (
+                        Class Incharge ({selected.inchargeReviewedBy || 'Reviewer'})
+                        {selected.inchargeReviewedAt && (
                           <span className="font-normal text-slate-500">
-                            {' '}· {formatDateTime(selected.incharge_reviewed_at)}
+                            {' '}· {formatDateTime(selected.inchargeReviewedAt)}
                           </span>
                         )}
                       </p>
-                      <p className="mt-1 text-slate-700 leading-relaxed">{selected.incharge_remarks}</p>
+                      <p className="mt-1 text-slate-700 leading-relaxed">{selected.inchargeRemarks}</p>
                     </div>
                   )}
-                  {selected.admin_remarks && (
+                  {selected.adminRemarks && (
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-md text-xs">
                       <p className="font-medium text-slate-900">
-                        Administrator ({selected.admin_reviewed_by || 'Admin'})
-                        {selected.admin_reviewed_at && (
+                        Administrator ({selected.adminReviewedBy || 'Admin'})
+                        {selected.adminReviewedAt && (
                           <span className="font-normal text-slate-500">
-                            {' '}· {formatDateTime(selected.admin_reviewed_at)}
+                            {' '}· {formatDateTime(selected.adminReviewedAt)}
                           </span>
                         )}
                       </p>
-                      <p className="mt-1 text-slate-700 leading-relaxed">{selected.admin_remarks}</p>
+                      <p className="mt-1 text-slate-700 leading-relaxed">{selected.adminRemarks}</p>
                     </div>
                   )}
                 </div>
@@ -463,11 +435,11 @@ export function RequestTable({
               {/* Student Quick Actions */}
               {role === 'student' && (
                 <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-3">
-                  {selected.status === 'Issued' && selected.linked_certificate_no && (
+                  {selected.status === 'Issued' && selected.linkedCertificateNo && (
                     <button
                       type="button"
                       onClick={() => {
-                        const certNo = selected.linked_certificate_no!;
+                        const certNo = selected.linkedCertificateNo;
                         setSelected(null);
                         onOpenCertificate(certNo);
                       }}

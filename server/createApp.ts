@@ -165,12 +165,17 @@ export function createApiApp(): Express {
   const app = express();
 
   app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    next();
+  });
   app.use(express.json({ limit: '1mb' }));
 
   // Initialize database on startup
   getDb();
 
   app.get('/api/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json({
       ok: true,
       runtime: process.env.VERCEL ? 'vercel-serverless' : 'node-server',
@@ -180,6 +185,7 @@ export function createApiApp(): Express {
   });
 
   app.get('/api/meta', (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400');
     res.json({
       collegeName: 'E.G.S. Pillay Engineering College',
       collegeLocation: 'Nagapattinam, Tamil Nadu — Autonomous · Affiliated to Anna University',

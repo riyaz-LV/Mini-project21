@@ -1,6 +1,8 @@
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   BarChart3,
   ClipboardCheck,
+  Database,
   FilePlus2,
   FileText,
   History,
@@ -9,32 +11,72 @@ import {
   Menu,
   ShieldCheck,
   User,
+  Users,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { type AuthResponse, api, setOnUnauthorized, setSessionTokens } from './api';
-import { ApplicationForm } from './components/ApplicationForm';
-import { CertificateModal } from './components/CertificateModal';
-import {
-  AdminReportsView,
-  AuditLogsView,
-  CertificatesView,
-  DuplicateCheckerView,
-  StudentProfileView,
-} from './components/DashboardViews';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LoginView } from './components/LoginView';
 import { RequestTable } from './components/RequestTable';
 import { getRoleLabel } from './components/StatusText';
+import {
+  computeSummaryAndReports,
+  getCertificateByNo,
+  listAllUsers,
+  listAuditLogs,
+  listCertificates,
+  listRequests,
+  listStaffRoles,
+  loadOrCreateUserContext,
+  reviewRequestAsAdmin,
+  reviewRequestAsIncharge,
+  seedSampleRecords,
+  signOutUser,
+} from './lib/bonafideService';
+import { auth, friendlyErrorMessage } from './lib/firebase';
+import { ACADEMIC_YEARS, STANDARD_DEPARTMENTS, STANDARD_PURPOSES } from './lib/validation';
 import type {
-  AdminReports,
   AppMeta,
   AuditLogRecord,
   BonafideRequest,
   CertificateRecord,
-  DashboardSummary,
   SafeUser,
+  StaffRoleRecord,
   StudentProfile,
+  UserRole,
 } from './types';
+
+const ApplicationForm = lazy(() =>
+  import('./components/ApplicationForm').then((m) => ({ default: m.ApplicationForm }))
+);
+const CertificateModal = lazy(() =>
+  import('./components/CertificateModal').then((m) => ({ default: m.CertificateModal }))
+);
+const CertificatesView = lazy(() =>
+  import('./components/DashboardViews').then((m) => ({ default: m.CertificatesView }))
+);
+const DuplicateCheckerView = lazy(() =>
+  import('./components/DashboardViews').then((m) => ({ default: m.DuplicateCheckerView }))
+);
+const AdminReportsView = lazy(() =>
+  import('./components/DashboardViews').then((m) => ({ default: m.AdminReportsView }))
+);
+const AuditLogsView = lazy(() =>
+  import('./components/DashboardViews').then((m) => ({ default: m.AuditLogsView }))
+);
+const StaffRolesView = lazy(() =>
+  import('./components/DashboardViews').then((m) => ({ default: m.StaffRolesView }))
+);
+const StudentProfileView = lazy(() =>
+  import('./components/DashboardViews').then((m) => ({ default: m.StudentProfileView }))
+);
+
+function ViewFallback() {
+  return (
+    <div className="bg-white border border-slate-200 rounded-lg p-6 text-sm text-slate-500">
+      Loading view...
+    </div>
+  );
+}
 
 type NavTab =
   | 'overview'
@@ -43,107 +85,59 @@ type NavTab =
   | 'certificates'
   | 'duplicates'
   | 'reports'
+  | 'staff'
   | 'audit'
   | 'profile';
 
 const DEFAULT_META: AppMeta = {
   collegeName: 'E.G.S. Pillay Engineering College',
   collegeLocation: 'Nagapattinam, Tamil Nadu — Autonomous · Affiliated to Anna University',
-  departments: [
-    'Computer Science and Engineering',
-    'Information Technology',
-    'Electronics and Communication Engineering',
-    'Electrical and Electronics Engineering',
-    'Mechanical Engineering',
-    'Civil Engineering',
-    'Artificial Intelligence and Data Science',
-  ],
-  purposes: [
-    'Education Loan',
-    'Scholarship Application',
-    'Passport Verification',
-    'Visa Application',
-    'Internship / Industrial Training',
-    'Bus / Train Concession Pass',
-    'Bank Account Opening',
-    'Hostel / Accommodation',
-    'Paper Presentation / Hackathon',
-    'Higher Studies Application',
-    'Other',
-  ],
-  academicYears: ['2025-2026', '2026-2027', '2027-2028'],
+  departments: STANDARD_DEPARTMENTS,
+  purposes: STANDARD_PURPOSES,
+  academicYears: ACADEMIC_YEARS,
 };
 
 const CREST_URL = '/src/assets/images/college_crest_1798023438281.jpg';
 
 export default function App() {
-  const [meta, setMeta] = useState<AppMeta>(DEFAULT_META);
+  const meta = DEFAULT_META;
+  const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<SafeUser | null>(null);
   const [profile, setProfile] = useState<StudentProfile | null>(null);
+  const [viewRoleOverride, setViewRoleOverride] = useState<UserRole | null>(null);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [crestFailed, setCrestFailed] = useState(false);
 
-  // Data state
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [reports, setReports] = useState<AdminReports | null>(null);
-  const [requests, setRequests] = useState<BonafideRequest[]>([]);
-  const [certificates, setCertificates] = useState<CertificateRecord[]>([]);
+  // Firestore data state
+  const [allRequests, setAllRequests] = useState<BonafideRequest[]>([]);
+  const [allCertificates, setAllCertificates] = useState<CertificateRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
+  const [allUsers, setAllUsers] = useState<StudentProfile[]>([]);
+  const [staffRoles, setStaffRoles] = useState<StaffRoleRecord[]>([]);
   const [loadingRequests, setLoadingRequests] = useState(false);
   const [loadingCerts, setLoadingCerts] = useState(false);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [seeding, setSeeding] = useState(false);
 
-  // Filters & interaction state
+  // Filters & UI state
   const [statusFilter, setStatusFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [certSearch, setCertSearch] = useState('');
-  const [debouncedCertSearch, setDebouncedCertSearch] = useState('');
   const [prefillRequest, setPrefillRequest] = useState<BonafideRequest | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; message: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Certificate preview modal
   const [certModalData, setCertModalData] = useState<{
     certificate: CertificateRecord;
     request: BonafideRequest | null;
-    student_profile: StudentProfile | null;
   } | null>(null);
 
-  const clearClientState = useCallback((notice: string | null = null) => {
-    setUser(null);
-    setProfile(null);
-    setSummary(null);
-    setReports(null);
-    setRequests([]);
-    setCertificates([]);
-    setAuditLogs([]);
-    setCertModalData(null);
-    setPrefillRequest(null);
-    setMobileMenuOpen(false);
-    setStatusFilter('All');
-    setSearchQuery('');
-    setDebouncedSearch('');
-    setCertSearch('');
-    setDebouncedCertSearch('');
-    setActiveTab('overview');
-    setToast(null);
-    setLoginNotice(notice);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
-  }, []);
-
-  // Automatically redirect cleanly to Login on any 401 session expiry
-  useEffect(() => {
-    setOnUnauthorized((message) => {
-      clearClientState(message || 'Your session expired. Please sign in again.');
-    });
-    return () => setOnUnauthorized(null);
-  }, [clearClientState]);
+  const activeRole: UserRole =
+    user?.actualRole === 'admin' && viewRoleOverride
+      ? viewRoleOverride
+      : user?.actualRole ?? 'student';
 
   const showToast = useCallback((type: 'ok' | 'err', message: string) => {
     setToast({ type, message });
@@ -153,8 +147,59 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 4500);
+    }, 5000);
   }, []);
+
+  const clearClientState = useCallback((notice: string | null = null) => {
+    setUser(null);
+    setProfile(null);
+    setViewRoleOverride(null);
+    setAllRequests([]);
+    setAllCertificates([]);
+    setAuditLogs([]);
+    setAllUsers([]);
+    setStaffRoles([]);
+    setCertModalData(null);
+    setPrefillRequest(null);
+    setMobileMenuOpen(false);
+    setStatusFilter('All');
+    setSearchQuery('');
+    setCertSearch('');
+    setActiveTab('overview');
+    setToast(null);
+    setLoginNotice(notice);
+  }, []);
+
+  // Auth Readiness Gate
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setUser(null);
+        setProfile(null);
+        setViewRoleOverride(null);
+        setAuthReady(true);
+        return;
+      }
+      try {
+        const ctx = await loadOrCreateUserContext(fbUser);
+        setUser(ctx.user);
+        setProfile(ctx.profile);
+        setLoginNotice(null);
+        setStatusFilter(
+          ctx.user.actualRole === 'incharge'
+            ? 'Pending Incharge'
+            : ctx.user.actualRole === 'admin'
+              ? 'Pending Admin'
+              : 'All'
+        );
+      } catch (err) {
+        showToast('err', friendlyErrorMessage(err, 'Unable to load your profile.'));
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return unsubscribe;
+  }, [showToast]);
 
   useEffect(() => {
     return () => {
@@ -164,7 +209,6 @@ export default function App() {
     };
   }, []);
 
-  // Close Certificate preview on Escape
   useEffect(() => {
     if (!certModalData) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -174,201 +218,212 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [certModalData]);
 
-  // Debounce search inputs so typing never spams serverless API calls
-  useEffect(() => {
-    const t = window.setTimeout(() => setDebouncedSearch(searchQuery), 250);
-    return () => window.clearTimeout(t);
-  }, [searchQuery]);
-
-  useEffect(() => {
-    const t = window.setTimeout(() => setDebouncedCertSearch(certSearch), 250);
-    return () => window.clearTimeout(t);
-  }, [certSearch]);
-
-  useEffect(() => {
-    api
-      .getMeta()
-      .then((res) => {
-        if (res && res.collegeName) setMeta(res);
-      })
-      .catch(() => {
-        // Keep fallback metadata
-      });
-  }, []);
-
-  const refreshSummary = useCallback(async () => {
-    try {
-      const res = await api.getDashboardSummary();
-      if (res?.summary) setSummary(res.summary);
-      setReports(res?.reports ?? null);
-    } catch {
-      // ignore transient error
-    }
-  }, []);
+  // Query scope uses actualRole so Admin switching preview views can demo seamlessly
+  const queryRole: UserRole = user?.actualRole ?? 'student';
 
   const refreshRequests = useCallback(async () => {
+    if (!user) return;
     setLoadingRequests(true);
     try {
-      const res = await api.getRequests({ status: statusFilter, search: debouncedSearch });
-      setRequests(Array.isArray(res?.requests) ? res.requests : []);
+      const list = await listRequests(queryRole, user.uid, user.department);
+      setAllRequests(list);
     } catch (err) {
-      if (user) {
-        showToast('err', err instanceof Error ? err.message : 'Unable to load applications.');
-      }
+      showToast('err', friendlyErrorMessage(err, 'Unable to load applications.'));
     } finally {
       setLoadingRequests(false);
     }
-  }, [statusFilter, debouncedSearch, showToast, user]);
+  }, [user, queryRole, showToast]);
 
   const refreshCertificates = useCallback(async () => {
+    if (!user) return;
     setLoadingCerts(true);
     try {
-      const res = await api.getCertificates(debouncedCertSearch);
-      setCertificates(Array.isArray(res?.certificates) ? res.certificates : []);
+      const list = await listCertificates(queryRole, user.uid, user.department);
+      setAllCertificates(list);
     } catch (err) {
-      if (user) {
-        showToast('err', err instanceof Error ? err.message : 'Unable to load certificates.');
-      }
+      showToast('err', friendlyErrorMessage(err, 'Unable to load certificates.'));
     } finally {
       setLoadingCerts(false);
     }
-  }, [debouncedCertSearch, showToast, user]);
+  }, [user, queryRole, showToast]);
 
-  const refreshAuditLogs = useCallback(async () => {
-    if (user?.role !== 'admin') return;
+  const refreshAdminExtras = useCallback(async () => {
+    if (!user || user.actualRole !== 'admin') return;
     setLoadingLogs(true);
     try {
-      const res = await api.getAuditLogs();
-      setAuditLogs(Array.isArray(res?.logs) ? res.logs : []);
+      const [logs, users, roles] = await Promise.all([
+        listAuditLogs(),
+        listAllUsers(),
+        listStaffRoles(),
+      ]);
+      setAuditLogs(logs);
+      setAllUsers(users);
+      setStaffRoles(roles);
     } catch (err) {
-      if (user) {
-        showToast('err', err instanceof Error ? err.message : 'Unable to load audit logs.');
-      }
+      showToast('err', friendlyErrorMessage(err, 'Unable to load admin records.'));
     } finally {
       setLoadingLogs(false);
     }
   }, [user, showToast]);
 
-  // Initial load on sign-in
-  useEffect(() => {
-    if (!user) return;
-    void refreshSummary();
-    if (user.role === 'admin') {
-      void refreshAuditLogs();
-    }
-  }, [user, refreshSummary, refreshAuditLogs]);
-
-  // Requests list updates only when statusFilter or debounced search changes
   useEffect(() => {
     if (!user) return;
     void refreshRequests();
-  }, [user, refreshRequests]);
-
-  // Certificates list updates only when debounced certificate search changes
-  useEffect(() => {
-    if (!user) return;
     void refreshCertificates();
-  }, [user, refreshCertificates]);
+    if (user.actualRole === 'admin') {
+      void refreshAdminExtras();
+    }
+  }, [user, refreshRequests, refreshCertificates, refreshAdminExtras]);
 
-  const handleAuthenticated = (auth: AuthResponse) => {
-    setSessionTokens(auth.token, auth.csrfToken);
-    setLoginNotice(null);
-    setUser(auth.user);
-    setProfile(auth.profile);
-    setStatusFilter(
-      auth.user.role === 'incharge'
-        ? 'Pending Incharge'
-        : auth.user.role === 'admin'
-          ? 'Pending Admin'
-          : 'All'
-    );
-    setSearchQuery('');
-    setDebouncedSearch('');
-    setCertSearch('');
-    setDebouncedCertSearch('');
-    setPrefillRequest(null);
-    setActiveTab('overview');
+  // Filtered views (client-side = zero extra Firestore reads when typing/filtering!)
+  const visibleRequests = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allRequests.filter((r) => {
+      if (statusFilter !== 'All' && r.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        r.studentName.toLowerCase().includes(q) ||
+        r.registerNo.toLowerCase().includes(q) ||
+        r.purpose.toLowerCase().includes(q) ||
+        r.requestCode.toLowerCase().includes(q) ||
+        r.academicYear.toLowerCase().includes(q)
+      );
+    });
+  }, [allRequests, statusFilter, searchQuery]);
+
+  const visibleCertificates = useMemo(() => {
+    const q = certSearch.trim().toLowerCase();
+    return allCertificates.filter((c) => {
+      if (!q) return true;
+      return (
+        c.certificateNo.toLowerCase().includes(q) ||
+        c.studentName.toLowerCase().includes(q) ||
+        c.registerNo.toLowerCase().includes(q) ||
+        c.purpose.toLowerCase().includes(q) ||
+        c.academicYear.toLowerCase().includes(q)
+      );
+    });
+  }, [allCertificates, certSearch]);
+
+  const { summary, reports } = useMemo(
+    () =>
+      computeSummaryAndReports(
+        allRequests,
+        allCertificates,
+        auditLogs,
+        allUsers.length,
+        staffRoles.length,
+        activeRole === 'admin'
+      ),
+    [allRequests, allCertificates, auditLogs, allUsers.length, staffRoles.length, activeRole]
+  );
+
+  const handleLogout = () => {
+    const pending = signOutUser().catch(() => {});
+    clearClientState('You have been signed out successfully.');
+    void pending;
   };
 
-  // Instant, infallible sign-out: clears client state immediately so users are never trapped
-  const handleLogout = () => {
-    const logoutCall = api.logout();
-    clearClientState('You have been signed out successfully.');
-    void logoutCall;
+  const handleSwitchPreviewRole = (role: UserRole) => {
+    setViewRoleOverride(role);
+    setActiveTab('overview');
+    setSearchQuery('');
+    setStatusFilter(
+      role === 'incharge' ? 'Pending Incharge' : role === 'admin' ? 'Pending Admin' : 'All'
+    );
+    showToast('ok', `Viewing portal as ${getRoleLabel(role)}.`);
   };
 
   const handleOpenCertificate = async (certificateNo: string) => {
-    try {
-      const data = await api.getCertificateDetail(certificateNo);
-      setCertModalData(data);
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Unable to open certificate.');
+    if (!user) return;
+    const cert = await getCertificateByNo(
+      certificateNo,
+      allCertificates,
+      queryRole,
+      user.uid,
+      user.department
+    );
+    if (!cert) {
+      showToast('err', 'Certificate record not found or not accessible.');
+      return;
     }
+    const linkedReq = allRequests.find((r) => r.id === cert.requestId) ?? null;
+    setCertModalData({ certificate: cert, request: linkedReq });
   };
 
   const handleApplicationSubmitted = async (req: BonafideRequest) => {
     setPrefillRequest(null);
     setStatusFilter('All');
     setSearchQuery('');
-    setDebouncedSearch('');
     setActiveTab('applications');
-    showToast('ok', `Application ${req.request_code} submitted. Status: Pending Incharge.`);
-    await Promise.all([refreshSummary(), refreshRequests()]);
+    showToast('ok', `Application ${req.requestCode} saved to cloud. Status: Pending Incharge.`);
+    await refreshRequests();
+    if (user?.actualRole === 'admin') void refreshAdminExtras();
   };
 
   const handleInchargeDecision = async (
-    id: number,
+    req: BonafideRequest,
     decision: 'approve' | 'reject',
     remarks: string
   ) => {
-    const res = await api.inchargeDecision(id, decision, remarks);
+    if (!user) return;
+    await reviewRequestAsIncharge(req, decision, remarks, user);
     showToast(
       'ok',
       decision === 'approve'
-        ? `${res.request.request_code} approved and forwarded to Admin.`
-        : `${res.request.request_code} rejected with remarks saved.`
+        ? `${req.requestCode} approved and forwarded to Admin.`
+        : `${req.requestCode} rejected with remarks saved.`
     );
-    await Promise.all([refreshSummary(), refreshRequests(), refreshCertificates()]);
+    await refreshRequests();
+    if (user.actualRole === 'admin') void refreshAdminExtras();
   };
 
   const handleAdminDecision = async (
-    id: number,
+    req: BonafideRequest,
     decision: 'approve' | 'reject',
     remarks: string
   ) => {
-    const res = await api.adminDecision(id, decision, remarks);
+    if (!user) return;
+    const res = await reviewRequestAsAdmin(req, decision, remarks, user);
+    await Promise.all([refreshRequests(), refreshCertificates(), refreshAdminExtras()]);
     if (decision === 'approve' && res.certificate) {
-      showToast('ok', `Certificate ${res.certificate.certificate_no} issued successfully.`);
-      await Promise.all([
-        refreshSummary(),
-        refreshRequests(),
-        refreshCertificates(),
-        refreshAuditLogs(),
-      ]);
-      void handleOpenCertificate(res.certificate.certificate_no);
+      showToast('ok', `Certificate ${res.certificate.certificateNo} issued & saved permanently.`);
+      setCertModalData({ certificate: res.certificate, request: req });
     } else {
-      showToast('ok', `${res.request.request_code} rejected with remarks saved.`);
-      await Promise.all([
-        refreshSummary(),
-        refreshRequests(),
-        refreshCertificates(),
-        refreshAuditLogs(),
-      ]);
+      showToast('ok', `${req.requestCode} rejected with remarks saved.`);
     }
   };
 
-  if (!user) {
+  const handleSeedSample = async () => {
+    if (!user || user.actualRole !== 'admin') return;
+    setSeeding(true);
+    try {
+      const added = await seedSampleRecords(user);
+      if (added === 0) {
+        showToast('ok', 'Sample records are already loaded in Firestore.');
+      } else {
+        showToast('ok', `Loaded ${added} sample records permanently into Firestore.`);
+        await Promise.all([refreshRequests(), refreshCertificates(), refreshAdminExtras()]);
+      }
+    } catch (err) {
+      showToast('err', friendlyErrorMessage(err, 'Unable to load sample records.'));
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  if (!authReady || !user || !profile) {
     return (
       <LoginView
         meta={meta}
         notice={loginNotice}
-        onAuthenticated={handleAuthenticated}
+        authLoading={!authReady}
       />
     );
   }
 
   const navItems: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> =
-    user.role === 'student'
+    activeRole === 'student'
       ? [
           { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
           { id: 'apply', label: 'New Application', icon: FilePlus2 },
@@ -376,7 +431,7 @@ export default function App() {
           { id: 'certificates', label: 'My Certificates', icon: FileText },
           { id: 'profile', label: 'Profile', icon: User },
         ]
-      : user.role === 'incharge'
+      : activeRole === 'incharge'
         ? [
             { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
             { id: 'applications', label: 'Student Requests', icon: ClipboardCheck },
@@ -389,35 +444,36 @@ export default function App() {
             { id: 'certificates', label: 'Certificates', icon: FileText },
             { id: 'duplicates', label: 'Duplicate Check', icon: ShieldCheck },
             { id: 'reports', label: 'Reports', icon: BarChart3 },
+            { id: 'staff', label: 'Manage Staff', icon: Users },
             { id: 'audit', label: 'Audit Logs', icon: History },
           ];
 
   const activeNavLabel = navItems.find((i) => i.id === activeTab)?.label ?? 'Dashboard';
 
   const kpiCards =
-    user.role === 'student'
+    activeRole === 'student'
       ? [
-          { label: 'Total Applications', value: summary?.total ?? 0, tone: 'text-slate-900' },
+          { label: 'Total Applications', value: summary.total, tone: 'text-slate-900' },
           {
             label: 'Pending Review',
-            value: (summary?.pendingIncharge ?? 0) + (summary?.pendingAdmin ?? 0),
+            value: summary.pendingIncharge + summary.pendingAdmin,
             tone: 'text-amber-700',
           },
-          { label: 'Issued Certificates', value: summary?.issued ?? 0, tone: 'text-emerald-700' },
-          { label: 'Rejected', value: summary?.rejected ?? 0, tone: 'text-red-700' },
+          { label: 'Issued Certificates', value: summary.issued, tone: 'text-emerald-700' },
+          { label: 'Rejected', value: summary.rejected, tone: 'text-red-700' },
         ]
-      : user.role === 'incharge'
+      : activeRole === 'incharge'
         ? [
-            { label: 'Pending Incharge', value: summary?.pendingIncharge ?? 0, tone: 'text-amber-700' },
-            { label: 'Forwarded to Admin', value: summary?.pendingAdmin ?? 0, tone: 'text-blue-900' },
-            { label: 'Issued Certificates', value: summary?.issued ?? 0, tone: 'text-emerald-700' },
-            { label: 'Rejected', value: summary?.rejected ?? 0, tone: 'text-red-700' },
+            { label: 'Pending Incharge', value: summary.pendingIncharge, tone: 'text-amber-700' },
+            { label: 'Forwarded to Admin', value: summary.pendingAdmin, tone: 'text-blue-900' },
+            { label: 'Issued Certificates', value: summary.issued, tone: 'text-emerald-700' },
+            { label: 'Rejected', value: summary.rejected, tone: 'text-red-700' },
           ]
         : [
-            { label: 'Pending Admin', value: summary?.pendingAdmin ?? 0, tone: 'text-blue-900' },
-            { label: 'Pending Incharge', value: summary?.pendingIncharge ?? 0, tone: 'text-amber-700' },
-            { label: 'Issued Certificates', value: summary?.activeCertificates ?? 0, tone: 'text-emerald-700' },
-            { label: 'Duplicates Blocked', value: summary?.duplicatesBlocked ?? 0, tone: 'text-slate-900' },
+            { label: 'Pending Admin', value: summary.pendingAdmin, tone: 'text-blue-900' },
+            { label: 'Pending Incharge', value: summary.pendingIncharge, tone: 'text-amber-700' },
+            { label: 'Issued Certificates', value: summary.activeCertificates, tone: 'text-emerald-700' },
+            { label: 'Duplicates Blocked', value: summary.duplicatesBlocked, tone: 'text-slate-900' },
           ];
 
   return (
@@ -433,7 +489,7 @@ export default function App() {
 
       {/* Left Sidebar Navigation */}
       <aside
-        className={`no-print fixed lg:sticky top-0 left-0 z-40 h-screen w-[252px] shrink-0 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:translate-x-0 ${
+        className={`no-print fixed lg:sticky top-0 left-0 z-40 h-screen w-[256px] shrink-0 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -449,6 +505,9 @@ export default function App() {
                   src={CREST_URL}
                   alt="College emblem"
                   referrerPolicy="no-referrer"
+                  decoding="async"
+                  width={32}
+                  height={32}
                   onError={() => setCrestFailed(true)}
                   className="w-8 h-8 object-contain"
                 />
@@ -458,7 +517,7 @@ export default function App() {
               <p className="text-sm font-bold text-slate-900 truncate leading-tight">
                 Smart Bonafide
               </p>
-              <p className="text-[11px] text-slate-500 truncate">{getRoleLabel(user.role)}</p>
+              <p className="text-[11px] text-slate-500 truncate">{getRoleLabel(activeRole)}</p>
             </div>
           </div>
           <button
@@ -470,6 +529,34 @@ export default function App() {
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Admin Demo Role Switcher */}
+        {user.actualRole === 'admin' && (
+          <div className="px-3 pt-3 pb-2 border-b border-slate-200">
+            <p className="px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+              Demo Role View
+            </p>
+            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-md">
+              {(['student', 'incharge', 'admin'] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => {
+                    handleSwitchPreviewRole(r);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`py-1.5 text-[11px] font-medium rounded transition-colors cursor-pointer ${
+                    activeRole === r
+                      ? 'bg-white text-blue-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {r === 'incharge' ? 'Staff' : r === 'admin' ? 'Admin' : 'Student'}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Primary navigation">
           {navItems.map((item) => {
@@ -499,10 +586,7 @@ export default function App() {
 
         <div className="p-4 border-t border-slate-200 bg-slate-50/70">
           <p className="text-xs font-semibold text-slate-900 truncate">{user.name}</p>
-          <p className="text-[11px] text-slate-500 truncate">
-            {user.register_no ? `${user.register_no} · ` : ''}
-            {user.email}
-          </p>
+          <p className="text-[11px] text-slate-500 truncate">{user.email}</p>
           <button
             type="button"
             onClick={handleLogout}
@@ -516,7 +600,6 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar Contract: Breadcrumb Left, Primary Action Right */}
         <header className="no-print sticky top-0 z-20 h-14 px-4 sm:px-6 bg-white border-b border-slate-200 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -529,7 +612,7 @@ export default function App() {
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="text-slate-500 hidden sm:inline whitespace-nowrap">
-                {getRoleLabel(user.role)} Portal
+                {getRoleLabel(activeRole)} Portal
               </span>
               <span className="text-slate-300 hidden sm:inline" aria-hidden="true">
                 /
@@ -541,17 +624,17 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {user.role === 'student' && activeTab !== 'apply' && (
+            {activeRole === 'student' && activeTab !== 'apply' && (
               <button
                 type="button"
                 onClick={() => {
                   setPrefillRequest(null);
                   setActiveTab('apply');
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-md hover:bg-blue-800 transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-900 rounded-md hover:bg-blue-800 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <FilePlus2 className="w-3.5 h-3.5" aria-hidden="true" />
-                Apply Now
+                Apply
               </button>
             )}
             <button
@@ -565,7 +648,6 @@ export default function App() {
           </div>
         </header>
 
-        {/* Inline Toast Notification */}
         {toast && (
           <div
             role="status"
@@ -587,7 +669,6 @@ export default function App() {
         )}
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1320px] w-full mx-auto space-y-6">
-          {/* Overview Page */}
           {activeTab === 'overview' && (
             <>
               <div className="flex flex-wrap items-end justify-between gap-4">
@@ -596,19 +677,31 @@ export default function App() {
                     Welcome back, {user.name}
                   </h1>
                   <p className="mt-1 text-sm text-slate-600">
-                    {user.role === 'student'
-                      ? `${user.department}${user.register_no ? ` · Register No ${user.register_no}` : ''}`
-                      : user.role === 'incharge'
+                    {activeRole === 'student'
+                      ? `${profile.department}${profile.registerNo ? ` · Register No ${profile.registerNo}` : ' · Complete your profile to auto-fill register number'}`
+                      : activeRole === 'incharge'
                         ? `Reviewing Bonafide Certificate applications for ${user.department}.`
-                        : `${meta.collegeName} · Final verification, duplicate checking, and issuance.`}
+                        : `${meta.collegeName} · Permanent cloud storage via Firebase Firestore.`}
                   </p>
                 </div>
+
+                {user.actualRole === 'admin' && allRequests.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={handleSeedSample}
+                    disabled={seeding}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-blue-900 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Database className="w-3.5 h-3.5" aria-hidden="true" />
+                    {seeding ? 'Loading Sample Data...' : 'Load Sample Records for Demo'}
+                  </button>
+                )}
               </div>
 
-              {/* Single Flat Hairline KPI Strip */}
+              {/* KPI Strip */}
               <div className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-lg divide-x divide-y lg:divide-y-0 divide-slate-200">
                 {kpiCards.map((card) => (
-                  <div key={card.label} className="p-5">
+                  <div key={card.label} className="p-4 sm:p-5">
                     <p className="text-xs font-medium text-slate-500">{card.label}</p>
                     <p className={`mt-1.5 text-2xl sm:text-3xl font-bold tabular-nums ${card.tone}`}>
                       {card.value}
@@ -621,143 +714,172 @@ export default function App() {
               <div>
                 <div className="flex items-center justify-between gap-3 mb-3">
                   <h2 className="text-sm font-semibold text-slate-900">
-                    {user.role === 'student'
+                    {activeRole === 'student'
                       ? 'Your Applications'
-                      : user.role === 'incharge'
+                      : activeRole === 'incharge'
                         ? 'Department Applications Queue'
                         : 'Verification & Issuance Queue'}
                   </h2>
                 </div>
                 <RequestTable
-                  role={user.role}
-                  requests={requests}
+                  role={activeRole}
+                  requests={visibleRequests}
                   loading={loadingRequests}
                   statusFilter={statusFilter}
                   searchQuery={searchQuery}
                   onStatusFilterChange={setStatusFilter}
                   onSearchChange={setSearchQuery}
-                  onInchargeDecision={user.role === 'incharge' ? handleInchargeDecision : undefined}
-                  onAdminDecision={user.role === 'admin' ? handleAdminDecision : undefined}
+                  onInchargeDecision={activeRole === 'incharge' ? handleInchargeDecision : undefined}
+                  onAdminDecision={activeRole === 'admin' ? handleAdminDecision : undefined}
                   onOpenCertificate={handleOpenCertificate}
                   onReapply={
-                    user.role === 'student'
+                    activeRole === 'student'
                       ? (req) => {
                           setPrefillRequest(req);
                           setActiveTab('apply');
                         }
                       : undefined
                   }
-                  emptyActionLabel={user.role === 'student' ? 'Submit First Application' : undefined}
-                  onEmptyAction={user.role === 'student' ? () => setActiveTab('apply') : undefined}
+                  emptyActionLabel={activeRole === 'student' ? 'Submit First Application' : undefined}
+                  onEmptyAction={activeRole === 'student' ? () => setActiveTab('apply') : undefined}
                 />
               </div>
             </>
           )}
 
-          {/* Student New Application */}
-          {activeTab === 'apply' && user.role === 'student' && (
-            <ApplicationForm
-              meta={meta}
-              user={user}
-              profile={profile}
-              prefill={prefillRequest}
-              onSubmitted={handleApplicationSubmitted}
-              onOpenCertificate={handleOpenCertificate}
-              onCancelPrefill={() => setPrefillRequest(null)}
-            />
+          {activeTab === 'apply' && activeRole === 'student' && (
+            <Suspense fallback={<ViewFallback />}>
+              <ApplicationForm
+                meta={meta}
+                user={user}
+                profile={profile}
+                existingRequests={allRequests}
+                prefill={prefillRequest}
+                onSubmitted={handleApplicationSubmitted}
+                onOpenCertificate={handleOpenCertificate}
+                onCancelPrefill={() => setPrefillRequest(null)}
+              />
+            </Suspense>
           )}
 
-          {/* Applications Full View */}
           {activeTab === 'applications' && (
             <div className="space-y-4">
               <div>
                 <h1 className="text-xl font-bold tracking-tight text-slate-900">
-                  {user.role === 'student' ? 'My Applications' : 'Application History & Review'}
+                  {activeRole === 'student' ? 'My Applications' : 'Application History & Review'}
                 </h1>
                 <p className="mt-1 text-sm text-slate-600">
                   Filter by status or search by register number, student name, or certificate purpose.
                 </p>
               </div>
               <RequestTable
-                role={user.role}
-                requests={requests}
+                role={activeRole}
+                requests={visibleRequests}
                 loading={loadingRequests}
                 statusFilter={statusFilter}
                 searchQuery={searchQuery}
                 onStatusFilterChange={setStatusFilter}
                 onSearchChange={setSearchQuery}
-                onInchargeDecision={user.role === 'incharge' ? handleInchargeDecision : undefined}
-                onAdminDecision={user.role === 'admin' ? handleAdminDecision : undefined}
+                onInchargeDecision={activeRole === 'incharge' ? handleInchargeDecision : undefined}
+                onAdminDecision={activeRole === 'admin' ? handleAdminDecision : undefined}
                 onOpenCertificate={handleOpenCertificate}
                 onReapply={
-                  user.role === 'student'
+                  activeRole === 'student'
                     ? (req) => {
                         setPrefillRequest(req);
                         setActiveTab('apply');
                       }
                     : undefined
                 }
-                emptyActionLabel={user.role === 'student' ? 'Apply for Certificate' : undefined}
-                onEmptyAction={user.role === 'student' ? () => setActiveTab('apply') : undefined}
+                emptyActionLabel={activeRole === 'student' ? 'Apply for Certificate' : undefined}
+                onEmptyAction={activeRole === 'student' ? () => setActiveTab('apply') : undefined}
               />
             </div>
           )}
 
-          {/* Certificates Registry */}
           {activeTab === 'certificates' && (
-            <CertificatesView
-              certificates={certificates}
-              loading={loadingCerts}
-              searchQuery={certSearch}
-              onSearchChange={setCertSearch}
-              onOpenCertificate={handleOpenCertificate}
-            />
+            <Suspense fallback={<ViewFallback />}>
+              <CertificatesView
+                certificates={visibleCertificates}
+                loading={loadingCerts}
+                searchQuery={certSearch}
+                onSearchChange={setCertSearch}
+                onOpenCertificate={handleOpenCertificate}
+              />
+            </Suspense>
           )}
 
-          {/* Duplicate Certificate Checker */}
-          {activeTab === 'duplicates' && (user.role === 'incharge' || user.role === 'admin') && (
-            <DuplicateCheckerView meta={meta} onOpenCertificate={handleOpenCertificate} />
+          {activeTab === 'duplicates' && (activeRole === 'incharge' || activeRole === 'admin') && (
+            <Suspense fallback={<ViewFallback />}>
+              <DuplicateCheckerView meta={meta} onOpenCertificate={handleOpenCertificate} />
+            </Suspense>
           )}
 
-          {/* Admin System Reports */}
-          {activeTab === 'reports' && user.role === 'admin' && (
-            <AdminReportsView summary={summary} reports={reports} certificates={certificates} />
+          {activeTab === 'reports' && activeRole === 'admin' && (
+            <Suspense fallback={<ViewFallback />}>
+              <AdminReportsView
+                summary={summary}
+                reports={reports}
+                certificates={allCertificates}
+                onSeedSample={handleSeedSample}
+                seeding={seeding}
+              />
+            </Suspense>
           )}
 
-          {/* Admin Audit Logs */}
-          {activeTab === 'audit' && user.role === 'admin' && (
-            <AuditLogsView logs={auditLogs} loading={loadingLogs} />
+          {activeTab === 'staff' && activeRole === 'admin' && (
+            <Suspense fallback={<ViewFallback />}>
+              <StaffRolesView
+                meta={meta}
+                adminUser={user}
+                allUsers={allUsers}
+                staffRoles={staffRoles}
+                onChanged={refreshAdminExtras}
+              />
+            </Suspense>
           )}
 
-          {/* Student Profile */}
-          {activeTab === 'profile' && user.role === 'student' && (
-            profile ? (
+          {activeTab === 'audit' && activeRole === 'admin' && (
+            <Suspense fallback={<ViewFallback />}>
+              <AuditLogsView logs={auditLogs} loading={loadingLogs} />
+            </Suspense>
+          )}
+
+          {activeTab === 'profile' && activeRole === 'student' && (
+            <Suspense fallback={<ViewFallback />}>
               <StudentProfileView
+                meta={meta}
                 profile={profile}
                 onUpdated={(updated) => {
                   setProfile(updated);
-                  showToast('ok', 'Profile updated.');
+                  setUser((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          name: updated.name,
+                          registerNo: updated.registerNo,
+                          department: updated.department,
+                        }
+                      : prev
+                  );
+                  showToast('ok', 'Profile saved permanently.');
                 }}
               />
-            ) : (
-              <div className="max-w-2xl bg-white border border-slate-200 rounded-lg p-6 text-sm text-slate-600">
-                Student profile details are not available right now. Please sign out and sign in again.
-              </div>
-            )
+            </Suspense>
           )}
         </main>
       </div>
 
-      {/* Certificate Preview & Print Modal */}
       {certModalData && (
-        <CertificateModal
-          collegeName={meta.collegeName}
-          collegeLocation={meta.collegeLocation}
-          certificate={certModalData.certificate}
-          request={certModalData.request}
-          studentProfile={certModalData.student_profile}
-          onClose={() => setCertModalData(null)}
-        />
+        <Suspense fallback={null}>
+          <CertificateModal
+            collegeName={meta.collegeName}
+            collegeLocation={meta.collegeLocation}
+            certificate={certModalData.certificate}
+            request={certModalData.request}
+            onClose={() => setCertModalData(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

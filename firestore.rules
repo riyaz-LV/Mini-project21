@@ -1,0 +1,492 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Global Security Primitives ----------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email == 'riyash0046@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (
+          isVerifiedUser()
+          && exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid))
+          && get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.role == 'admin'
+        );
+    }
+
+    function isIncharge() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.role == 'incharge';
+    }
+
+    function inchargeDept() {
+      return get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data.department;
+    }
+
+    function isOptionalString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxItems, maxItemLen) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxItemLen));
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'registerNo', 'department',
+          'batchYear', 'semester', 'section', 'guardianName', 'phone',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'email', 'registerNo', 'department',
+          'batchYear', 'semester', 'section', 'guardianName', 'phone',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.registerNo is string && data.registerNo.size() <= 16
+        && data.registerNo.matches('^$|^[A-Z0-9]{6,16}$')
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 100
+        && isOptionalString(data.batchYear, 20)
+        && isOptionalString(data.semester, 10)
+        && isOptionalString(data.section, 4)
+        && isOptionalString(data.guardianName, 100)
+        && data.phone is string && data.phone.size() <= 15
+        && data.phone.matches('^$|^\\d{10}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffRole(data) {
+      return data.keys().hasAll([
+          'uid', 'role', 'department', 'displayName', 'email',
+          'assignedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'role', 'department', 'displayName', 'email',
+          'assignedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && (data.role == 'incharge' || data.role == 'admin')
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 100
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && isValidId(data.assignedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBonafideRequest(data) {
+      return data.keys().hasAll([
+          'requestCode', 'studentUid', 'studentName', 'registerNo', 'department',
+          'academicYear', 'purpose', 'purposeNormalized', 'letterDetails', 'status',
+          'inchargeRemarks', 'adminRemarks', 'inchargeReviewedBy', 'inchargeReviewedAt',
+          'adminReviewedBy', 'adminReviewedAt', 'linkedCertificateNo', 'duplicateKey',
+          'errorFlagCodes', 'errorFlagMessages', 'batchYear', 'semester', 'section',
+          'guardianName', 'phone', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestCode', 'studentUid', 'studentName', 'registerNo', 'department',
+          'academicYear', 'purpose', 'purposeNormalized', 'letterDetails', 'status',
+          'inchargeRemarks', 'adminRemarks', 'inchargeReviewedBy', 'inchargeReviewedAt',
+          'adminReviewedBy', 'adminReviewedAt', 'linkedCertificateNo', 'duplicateKey',
+          'errorFlagCodes', 'errorFlagMessages', 'batchYear', 'semester', 'section',
+          'guardianName', 'phone', 'createdAt', 'updatedAt'
+        ])
+        && data.requestCode is string && data.requestCode.size() >= 5 && data.requestCode.size() <= 32
+        && data.requestCode.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.studentUid)
+        && data.studentName is string && data.studentName.size() >= 3 && data.studentName.size() <= 100
+        && data.registerNo is string && data.registerNo.size() >= 6 && data.registerNo.size() <= 16
+        && data.registerNo.matches('^[A-Z0-9]{6,16}$')
+        && data.department is string && data.department.size() >= 3 && data.department.size() <= 100
+        && data.academicYear is string && data.academicYear.size() == 9
+        && data.academicYear.matches('^\\d{4}-\\d{4}$')
+        && data.purpose is string && data.purpose.size() >= 4 && data.purpose.size() <= 120
+        && data.purposeNormalized is string && data.purposeNormalized.size() >= 4 && data.purposeNormalized.size() <= 120
+        && data.letterDetails is string && data.letterDetails.size() >= 20 && data.letterDetails.size() <= 1000
+        && (
+          data.status == 'Pending Incharge'
+          || data.status == 'Pending Admin'
+          || data.status == 'Issued'
+          || data.status == 'Rejected'
+        )
+        && isOptionalString(data.inchargeRemarks, 500)
+        && isOptionalString(data.adminRemarks, 500)
+        && isOptionalString(data.inchargeReviewedBy, 100)
+        && isOptionalString(data.inchargeReviewedAt, 40)
+        && isOptionalString(data.adminReviewedBy, 100)
+        && isOptionalString(data.adminReviewedAt, 40)
+        && isOptionalString(data.linkedCertificateNo, 40)
+        && data.duplicateKey is string && data.duplicateKey.size() >= 6 && data.duplicateKey.size() <= 128
+        && data.duplicateKey.matches('^[a-zA-Z0-9_\\-]+$')
+        && isBoundedStringList(data.errorFlagCodes, 10, 64)
+        && isBoundedStringList(data.errorFlagMessages, 10, 240)
+        && isOptionalString(data.batchYear, 20)
+        && isOptionalString(data.semester, 10)
+        && isOptionalString(data.section, 4)
+        && isOptionalString(data.guardianName, 100)
+        && isOptionalString(data.phone, 15)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCertificate(data) {
+      return data.keys().hasAll([
+          'certificateNo', 'requestId', 'studentUid', 'studentName', 'registerNo',
+          'department', 'academicYear', 'purpose', 'purposeNormalized', 'duplicateKey',
+          'issueDate', 'issuedBy', 'letterDetails', 'batchYear', 'semester', 'section',
+          'guardianName', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'certificateNo', 'requestId', 'studentUid', 'studentName', 'registerNo',
+          'department', 'academicYear', 'purpose', 'purposeNormalized', 'duplicateKey',
+          'issueDate', 'issuedBy', 'letterDetails', 'batchYear', 'semester', 'section',
+          'guardianName', 'status', 'createdAt'
+        ])
+        && data.certificateNo is string && data.certificateNo.size() >= 6 && data.certificateNo.size() <= 40
+        && data.certificateNo.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.requestId)
+        && isValidId(data.studentUid)
+        && data.studentName is string && data.studentName.size() >= 3 && data.studentName.size() <= 100
+        && data.registerNo is string && data.registerNo.size() >= 6 && data.registerNo.size() <= 16
+        && data.registerNo.matches('^[A-Z0-9]{6,16}$')
+        && data.department is string && data.department.size() >= 3 && data.department.size() <= 100
+        && data.academicYear is string && data.academicYear.size() == 9
+        && data.academicYear.matches('^\\d{4}-\\d{4}$')
+        && data.purpose is string && data.purpose.size() >= 4 && data.purpose.size() <= 120
+        && data.purposeNormalized is string && data.purposeNormalized.size() >= 4 && data.purposeNormalized.size() <= 120
+        && data.duplicateKey is string && data.duplicateKey.size() >= 6 && data.duplicateKey.size() <= 128
+        && data.duplicateKey.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.issueDate is string && data.issueDate.size() == 10
+        && data.issueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.issuedBy is string && data.issuedBy.size() >= 2 && data.issuedBy.size() <= 100
+        && isOptionalString(data.letterDetails, 1000)
+        && isOptionalString(data.batchYear, 20)
+        && isOptionalString(data.semester, 10)
+        && isOptionalString(data.section, 4)
+        && isOptionalString(data.guardianName, 100)
+        && (data.status == 'Active' || data.status == 'Revoked')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCertificateKey(data) {
+      return data.keys().hasAll([
+          'certificateId', 'certificateNo', 'registerNo', 'purposeNormalized',
+          'academicYear', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'certificateId', 'certificateNo', 'registerNo', 'purposeNormalized',
+          'academicYear', 'status', 'createdAt'
+        ])
+        && isValidId(data.certificateId)
+        && data.certificateNo is string && data.certificateNo.size() >= 6 && data.certificateNo.size() <= 40
+        && data.certificateNo.matches('^[A-Z0-9\\-]+$')
+        && data.registerNo is string && data.registerNo.size() >= 6 && data.registerNo.size() <= 16
+        && data.registerNo.matches('^[A-Z0-9]{6,16}$')
+        && data.purposeNormalized is string && data.purposeNormalized.size() >= 4 && data.purposeNormalized.size() <= 120
+        && data.academicYear is string && data.academicYear.size() == 9
+        && data.academicYear.matches('^\\d{4}-\\d{4}$')
+        && (data.status == 'Active' || data.status == 'Revoked')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'actorUid', 'actorName', 'actorRole', 'action',
+          'targetType', 'targetId', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'actorUid', 'actorName', 'actorRole', 'action',
+          'targetType', 'targetId', 'details', 'createdAt'
+        ])
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
+        && (data.actorRole == 'student' || data.actorRole == 'incharge' || data.actorRole == 'admin')
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 64
+        && data.action.matches('^[A-Z0-9_]+$')
+        && data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.details is string && data.details.size() >= 2 && data.details.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    // ---------- Connection Health Ping ----------
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // ---------- Private User Profiles (PII-isolated) ----------
+    match /users/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && request.auth.uid == uid
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            request.auth.uid == uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'registerNo', 'department', 'batchYear', 'semester',
+              'section', 'guardianName', 'phone', 'updatedAt'
+            ])
+          )
+          || isAdmin()
+        );
+
+      allow delete: if false;
+    }
+
+    // ---------- Admin-Managed Staff Roles (RBAC Registry) ----------
+    match /staff_roles/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(uid)
+        && isValidStaffRole(incoming())
+        && incoming().uid == uid
+        && incoming().assignedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(uid)
+        && isValidStaffRole(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'role', 'department', 'displayName', 'email', 'assignedBy', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // ---------- Bonafide Certificate Applications ----------
+    match /bonafide_requests/{requestId} {
+      allow get: if isVerifiedUser()
+        && isValidId(requestId)
+        && (
+          existing().studentUid == request.auth.uid
+          || isAdmin()
+          || (isIncharge() && existing().department == inchargeDept())
+        );
+
+      allow list: if isVerifiedUser()
+        && (
+          existing().studentUid == request.auth.uid
+          || isAdmin()
+          || (isIncharge() && existing().department == inchargeDept())
+        );
+
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidBonafideRequest(incoming())
+        && incoming().studentUid == request.auth.uid
+        && incoming().status == 'Pending Incharge'
+        && incoming().inchargeRemarks == ''
+        && incoming().adminRemarks == ''
+        && incoming().inchargeReviewedBy == ''
+        && incoming().inchargeReviewedAt == ''
+        && incoming().adminReviewedBy == ''
+        && incoming().adminReviewedAt == ''
+        && incoming().linkedCertificateNo == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidBonafideRequest(incoming())
+        && incoming().studentUid == existing().studentUid
+        && incoming().requestCode == existing().requestCode
+        && incoming().registerNo == existing().registerNo
+        && incoming().department == existing().department
+        && incoming().duplicateKey == existing().duplicateKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isIncharge()
+            && existing().status == 'Pending Incharge'
+            && existing().department == inchargeDept()
+            && (
+              incoming().status == 'Pending Admin'
+              || (incoming().status == 'Rejected' && incoming().inchargeRemarks.size() >= 5)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'inchargeRemarks', 'inchargeReviewedBy', 'inchargeReviewedAt', 'updatedAt'
+            ])
+          )
+          || (
+            isAdmin()
+            && existing().status == 'Pending Incharge'
+            && (
+              incoming().status == 'Pending Admin'
+              || (incoming().status == 'Rejected' && incoming().inchargeRemarks.size() >= 5)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'inchargeRemarks', 'inchargeReviewedBy', 'inchargeReviewedAt', 'updatedAt'
+            ])
+          )
+          || (
+            isAdmin()
+            && existing().status == 'Pending Admin'
+            && incoming().status == 'Issued'
+            && incoming().linkedCertificateNo.size() >= 6
+            && existsAfter(/databases/$(database)/documents/certificate_keys/$(incoming().duplicateKey))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'adminRemarks', 'adminReviewedBy', 'adminReviewedAt',
+              'linkedCertificateNo', 'updatedAt'
+            ])
+          )
+          || (
+            isAdmin()
+            && existing().status == 'Pending Admin'
+            && incoming().status == 'Rejected'
+            && incoming().adminRemarks.size() >= 5
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'adminRemarks', 'adminReviewedBy', 'adminReviewedAt', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ---------- Issued Official Certificates ----------
+    match /certificates/{certificateId} {
+      allow get: if isVerifiedUser()
+        && isValidId(certificateId)
+        && (
+          existing().studentUid == request.auth.uid
+          || isAdmin()
+          || (isIncharge() && existing().department == inchargeDept())
+        );
+
+      allow list: if isVerifiedUser()
+        && (
+          existing().studentUid == request.auth.uid
+          || isAdmin()
+          || (isIncharge() && existing().department == inchargeDept())
+        );
+
+      allow create: if isAdmin()
+        && isValidId(certificateId)
+        && isValidCertificate(incoming())
+        && incoming().status == 'Active'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/bonafide_requests/$(incoming().requestId))
+        && existsAfter(/databases/$(database)/documents/certificate_keys/$(incoming().duplicateKey))
+        && getAfter(/databases/$(database)/documents/bonafide_requests/$(incoming().requestId)).data.status == 'Issued';
+
+      allow update: if isAdmin()
+        && isValidId(certificateId)
+        && isValidCertificate(incoming())
+        && incoming().certificateNo == existing().certificateNo
+        && incoming().requestId == existing().requestId
+        && incoming().studentUid == existing().studentUid
+        && incoming().registerNo == existing().registerNo
+        && incoming().duplicateKey == existing().duplicateKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if false;
+    }
+
+    // ---------- Duplicate Prevention Uniqueness Keys (Non-PII) ----------
+    match /certificate_keys/{keyId} {
+      allow get: if isVerifiedUser() && isValidId(keyId);
+      allow list: if isAdmin() || isIncharge();
+
+      allow create: if isAdmin()
+        && isValidId(keyId)
+        && isValidCertificateKey(incoming())
+        && incoming().status == 'Active'
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/certificate_keys/$(keyId));
+
+      allow update: if isAdmin()
+        && isValidId(keyId)
+        && isValidCertificateKey(incoming())
+        && incoming().certificateId == existing().certificateId
+        && incoming().certificateNo == existing().certificateNo
+        && incoming().registerNo == existing().registerNo
+        && incoming().academicYear == existing().academicYear
+        && incoming().purposeNormalized == existing().purposeNormalized
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if false;
+    }
+
+    // ---------- Immutable Audit Logs ----------
+    match /audit_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          incoming().actorRole == 'student'
+          || (incoming().actorRole == 'incharge' && (isIncharge() || isAdmin()))
+          || (incoming().actorRole == 'admin' && isAdmin())
+        );
+
+      allow update, delete: if false;
+    }
+  }
+}
