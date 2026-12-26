@@ -7,41 +7,27 @@ export type RequestStatus =
   | 'Rejected';
 
 export interface SafeUser {
-  uid: string;
+  id: number;
   name: string;
   email: string;
   role: UserRole;
-  actualRole: UserRole;
   department: string;
-  registerNo: string;
-  photoURL?: string | null;
-  createdAt: string;
+  register_no: string | null;
+  created_at: string;
 }
 
 export interface StudentProfile {
-  uid: string;
-  name: string;
-  email: string;
-  registerNo: string;
+  id: number;
+  user_id: number;
+  register_no: string;
+  full_name: string;
   department: string;
-  batchYear: string;
+  batch_year: string;
   semester: string;
   section: string;
-  guardianName: string;
+  guardian_name: string;
   phone: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface StaffRoleRecord {
-  uid: string;
-  role: 'incharge' | 'admin';
-  department: string;
-  displayName: string;
-  email: string;
-  assignedBy: string;
-  createdAt: string;
-  updatedAt: string;
+  created_at: string;
 }
 
 export interface ValidationIssue {
@@ -52,88 +38,69 @@ export interface ValidationIssue {
 }
 
 export interface BonafideRequest {
-  id: string;
-  requestCode: string;
-  studentUid: string;
-  studentName: string;
-  registerNo: string;
+  id: number;
+  request_code: string;
+  student_user_id: number;
+  student_name: string;
+  register_no: string;
   department: string;
-  academicYear: string;
+  academic_year: string;
   purpose: string;
-  purposeNormalized: string;
-  letterDetails: string;
+  purpose_normalized: string;
+  letter_details: string;
   status: RequestStatus;
-  inchargeRemarks: string;
-  adminRemarks: string;
-  inchargeReviewedBy: string;
-  inchargeReviewedAt: string;
-  adminReviewedBy: string;
-  adminReviewedAt: string;
-  linkedCertificateNo: string;
-  duplicateKey: string;
-  errorFlagCodes: string[];
-  errorFlagMessages: string[];
-  batchYear: string;
-  semester: string;
-  section: string;
-  guardianName: string;
-  phone: string;
-  createdAt: string;
-  updatedAt: string;
-  createdAtMs: number;
+  incharge_remarks: string | null;
+  admin_remarks: string | null;
+  incharge_reviewed_by: string | null;
+  incharge_reviewed_at: string | null;
+  admin_reviewed_by: string | null;
+  admin_reviewed_at: string | null;
+  error_flags: ValidationIssue[];
+  created_at: string;
+  updated_at: string;
+  linked_certificate_no?: string | null;
+  duplicate_certificate_no?: string | null;
+  student_profile?: {
+    batch_year: string;
+    semester: string;
+    section: string;
+    guardian_name: string;
+    phone: string;
+  } | null;
 }
 
 export interface CertificateRecord {
-  id: string;
-  certificateNo: string;
-  requestId: string;
-  studentUid: string;
-  studentName: string;
-  registerNo: string;
+  id: number;
+  certificate_no: string;
+  request_id: number;
+  student_user_id: number;
+  student_name: string;
+  register_no: string;
   department: string;
-  academicYear: string;
+  academic_year: string;
   purpose: string;
-  purposeNormalized: string;
-  duplicateKey: string;
-  issueDate: string;
-  issuedBy: string;
-  letterDetails: string;
-  batchYear: string;
-  semester: string;
-  section: string;
-  guardianName: string;
-  status: 'Active' | 'Revoked';
-  createdAt: string;
-  createdAtMs: number;
-}
-
-export interface CertificateKeyRecord {
-  id: string;
-  certificateId: string;
-  certificateNo: string;
-  registerNo: string;
-  purposeNormalized: string;
-  academicYear: string;
+  purpose_normalized: string;
+  issue_date: string;
+  issued_by: string;
   status: 'Active' | 'Revoked';
 }
 
 export interface AuditLogRecord {
-  id: string;
-  actorUid: string;
-  actorName: string;
-  actorRole: UserRole;
+  id: number;
+  user_id: number | null;
+  user_name: string;
+  user_role: UserRole | 'system';
   action: string;
-  targetType: string;
-  targetId: string;
+  target_type: string;
+  target_id: string;
   details: string;
-  createdAt: string;
-  createdAtMs: number;
+  created_at: string;
 }
 
 export interface ValidationResult {
   valid: boolean;
   hasDuplicateCertificate: boolean;
-  existingCertificateKey: CertificateKeyRecord | null;
+  existingCertificate: CertificateRecord | null;
   hasActiveDuplicateRequest: boolean;
   existingActiveRequest: BonafideRequest | null;
   issues: ValidationIssue[];
